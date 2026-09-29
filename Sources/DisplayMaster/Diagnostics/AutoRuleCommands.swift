@@ -34,6 +34,16 @@ func runAutoTest() {
                                             .joined(separator: ", ")))
     print("屏幕睡眠     : " + (dm.debugDisplaysAsleep() ? "是" : "否")
           + "    合盖: " + (dm.isLidClosed() ? "是" : "否"))
+    // 这三行是救援分支的判据，必须一眼可见 —— 判定「为什么按住」「驳回得对不对」
+    // 全看它们。读不到时判定会按「不救」处理（见 decide 里那段），
+    // 而「判据坏了」和「屏幕真熄着」在没有这几行时长得一模一样。
+    print("屏幕亮灭     : " + dm.describeScreenLight())
+    print("空置时长     : " + (dm.screensEmptySince
+          .map { "\(Int(Date().timeIntervalSince($0))) 秒（只进理由，不参与判定）" }
+          ?? "（当前不是「一台屏都查不到」的状态）"))
+    print("反手保护     : " + (dm.reverseSettleRemainingSeconds()
+          .map { $0 > 0 ? String(format: "还剩 %.1f 秒（窗口内不执行「关内屏」）", $0) : "窗口已过" }
+          ?? "没由本应用打开过内屏（不设限）"))
     print("--- 在线显示器原始属性 ---")
     for id in dm.debugOnlineIDs() {
         let v = CGDisplayVendorNumber(id)
@@ -115,54 +125,64 @@ func runAutoScenarios() {
     let cases: [(name: String, input: Input, expect: Kind, expectID: CGDirectDisplayID?)] = [
         ("开关关闭 · 有外接屏 · 内屏在线",
          Input(switchOn: false, asleep: false, externalCount: 1,
-               builtinOnlineID: 1, builtinOnlineName: "内置屏"),
+               builtinOnlineID: 1, builtinOnlineName: "内置屏",
+               screenLit: .lit),
          .idle, nil),
 
         ("屏幕睡眠 · 有外接屏 · 内屏在线",
          Input(switchOn: true, asleep: true, externalCount: 1,
-               builtinOnlineID: 1, builtinOnlineName: "内置屏"),
+               builtinOnlineID: 1, builtinOnlineName: "内置屏",
+               screenLit: .lit),
          .idle, nil),
 
         ("接上 1 台外接屏 · 内屏在线",
          Input(switchOn: true, asleep: false, externalCount: 1,
-               builtinOnlineID: 1, builtinOnlineName: "内置屏"),
+               builtinOnlineID: 1, builtinOnlineName: "内置屏",
+               screenLit: .lit),
          .disableBuiltin, 1),
 
         ("接上 2 台外接屏 · 内屏在线",
          Input(switchOn: true, asleep: false, externalCount: 2,
-               builtinOnlineID: 1, builtinOnlineName: "内置屏"),
+               builtinOnlineID: 1, builtinOnlineName: "内置屏",
+               screenLit: .lit),
          .disableBuiltin, 1),
 
         ("有外接屏 · 内屏已经关了（不该重复操作）",
          Input(switchOn: true, asleep: false, externalCount: 1,
-               builtinDisabledID: 1, builtinDisabledName: "内置屏"),
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screenLit: .lit),
          .idle, nil),
 
         ("拔掉外接屏 · 内屏被本应用关着（必须开回来）",
          Input(switchOn: true, asleep: false, externalCount: 0,
-               builtinDisabledID: 1, builtinDisabledName: "内置屏"),
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screenLit: .lit),
          .enableBuiltin, 1),
 
         ("拔掉外接屏 · 内屏一直开着",
          Input(switchOn: true, asleep: false, externalCount: 0,
-               builtinOnlineID: 1, builtinOnlineName: "内置屏"),
+               builtinOnlineID: 1, builtinOnlineName: "内置屏",
+               screenLit: .lit),
          .idle, nil),
 
         // 这条是 1.1.1 补的：关闭记录本身有可能丢了（用户手动开过一次内屏、
         // 系统重建过配置）。记录一没，旧逻辑就以为自己没关过、什么都不做，
         // 而用户面对的是一块黑屏 —— 所以必须能靠记住的内屏 id 兜住。
         ("拔掉外接屏 · 内屏不在线 · 关闭记录丢了（靠记住的内屏 id 兜底）",
-         Input(switchOn: true, asleep: false, externalCount: 0, knownBuiltinIDs: [7]),
+         Input(switchOn: true, asleep: false, externalCount: 0, knownBuiltinIDs: [7],
+               screenLit: .lit),
          .enableBuiltin, 7),
 
         // 屏幕睡眠时不开内屏，用户就真的什么都看不到。黑屏优先于「不打扰」。
         ("拔掉外接屏 · 内屏不在线 · 屏幕正在睡眠（照样救）",
          Input(switchOn: true, asleep: true, externalCount: 0,
-               builtinDisabledID: 1, builtinDisabledName: "内置屏"),
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screenLit: .lit),
          .enableBuiltin, 1),
 
         ("拔掉外接屏 · 内屏不在线 · 连内屏 id 都拿不到（只能交给系统）",
-         Input(switchOn: true, asleep: false, externalCount: 0),
+         Input(switchOn: true, asleep: false, externalCount: 0,
+               screenLit: .lit),
          .idle, nil),
 
         // 1.4.1：上面那条「拔掉外接屏就把内屏开回来」之所以整晚没生效，
@@ -170,7 +190,8 @@ func runAutoScenarios() {
         // 判定本身没问题，问题在喂给它的输入；这里把「喂对了」这个前提钉住。
         ("拔掉外接屏 · 只有随航残影在线（残影不计入外接屏 → 照样救）",
          Input(switchOn: true, asleep: false, externalCount: 0,
-               builtinDisabledID: 1, builtinDisabledName: "内置屏"),
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screenLit: .lit),
          .enableBuiltin, 1),
 
         // ---- 1.4.1：救援不再受开关限制，以及一条必须守住的边界 ----
@@ -179,19 +200,22 @@ func runAutoScenarios() {
         // 回一句「开关没打开」，然后就什么都不做。
         ("开关关着 · 拔掉外接屏 · 内屏被关着（照样必须救）",
          Input(switchOn: false, asleep: false, externalCount: 0,
-               builtinDisabledID: 1, builtinDisabledName: "内置屏"),
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screenLit: .lit),
          .enableBuiltin, 1),
 
         ("开关关着 · 有外接屏 · 内屏在线（尊重开关，不动）",
          Input(switchOn: false, asleep: false, externalCount: 1,
-               builtinOnlineID: 1, builtinOnlineName: "内置屏"),
+               builtinOnlineID: 1, builtinOnlineName: "内置屏",
+               screenLit: .lit),
          .idle, nil),
 
         // 这条是防「亲手造黑屏」的回归：没有外接屏时**绝不能**走到关内屏那一支。
         // 救援分支必须在「内屏在线」时就返回，而不是往下掉。
         ("没有外接屏 · 内屏在线（绝不能反过来把内屏关掉）",
          Input(switchOn: true, asleep: false, externalCount: 0,
-               builtinOnlineID: 1, builtinOnlineName: "内置屏"),
+               builtinOnlineID: 1, builtinOnlineName: "内置屏",
+               screenLit: .lit),
          .idle, nil),
 
         // ---- 1.4.1：合盖不是故障 ----
@@ -202,64 +226,61 @@ func runAutoScenarios() {
         // 每 10 秒来一次，就是白白发热。开盖会触发配置变化，那时再救不迟。
         ("合盖 · 没有外接屏 · 内屏不在线（clamshell 正常状态，别去惊动它）",
          Input(switchOn: true, asleep: false, lidClosed: true, externalCount: 0,
-               builtinDisabledID: 1, builtinDisabledName: "内置屏"),
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screenLit: .lit),
          .idle, nil),
 
         ("合盖 · 没有外接屏 · 内屏不在线 · 开关也没开（同样不动）",
          Input(switchOn: false, asleep: false, lidClosed: true, externalCount: 0,
-               builtinDisabledID: 1, builtinDisabledName: "内置屏"),
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screenLit: .lit),
          .idle, nil),
 
         // 合盖时不做救援，但**开盖之后必须立刻救**（这是上面那条的配套保证）
         ("合盖 + 没有外接屏 · 开盖之后（同样的状态，救）",
          Input(switchOn: true, asleep: false, lidClosed: false, externalCount: 0,
-               builtinDisabledID: 1, builtinDisabledName: "内置屏"),
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screenLit: .lit),
          .enableBuiltin, 1),
 
         // 合盖时若内屏仍在位，一样什么都不用做
         ("合盖 · 没有外接屏 · 内屏在线（不动）",
          Input(switchOn: true, asleep: false, lidClosed: true, externalCount: 0,
-               builtinOnlineID: 1, builtinOnlineName: "内置屏"),
+               builtinOnlineID: 1, builtinOnlineName: "内置屏",
+               screenLit: .lit),
          .idle, nil),
-
-        // ---- 1.5.2：入睡过渡态的确认门槛 ----
-        // 2026-09-19 实机抓到：显示器**正在入睡**的那十几秒里，`CGGetOnlineDisplayList`
-        // 会短暂只剩占位屏 —— 和「外接屏真被拔了」观测完全一样。于是黑屏救援被误触发，
-        // 把内屏开回来（顺带声明用户活动点亮了屏幕），十几秒后又关回去。
-        // 两者用任何状态信号都分不开，只有持续时间能分，所以 `decide` 要问一句「空多久了」。
-        ("正在入睡的过渡态 · 一台屏都查不到才 3 秒（先按住，别去救）",
-         Input(switchOn: true, asleep: true, externalCount: 0,
-               builtinDisabledID: 1, builtinDisabledName: "内置屏", screensEmptyFor: 3),
-         .idle, nil),
-
-        ("过渡态已过 · 一台屏都查不到 25 秒（确认是真黑屏，必须救）",
-         Input(switchOn: true, asleep: true, externalCount: 0,
-               builtinDisabledID: 1, builtinDisabledName: "内置屏", screensEmptyFor: 25),
-         .enableBuiltin, 1),
-
-        // 边界：门槛是「小于」而不是「小于等于」。正好卡在阈值上就该放行 ——
-        // 卡在这里多等一轮没有收益，只会让真黑屏的人多黑 10 秒。
-        ("一台屏都查不到刚好 20 秒（= 阈值，放行）",
-         Input(switchOn: true, asleep: false, externalCount: 0,
-               builtinDisabledID: 1, builtinDisabledName: "内置屏", screensEmptyFor: 20),
-         .enableBuiltin, 1),
-
-        // 上面所有老用例都不传 `screensEmptyFor`（= nil）→ 不设门槛、行为一字不变。
-        // 这条把「nil 就是立即救」这个约定单独钉住，免得以后有人给默认值反过来改。
-        ("未提供「空置时长」（nil = 不设门槛，照旧立即救）",
-         Input(switchOn: true, asleep: false, externalCount: 0,
-               builtinDisabledID: 1, builtinDisabledName: "内置屏", screensEmptyFor: nil),
-         .enableBuiltin, 1),
 
         // ---- 1.5.3：改用「屏幕亮没亮」判定（powerd 的 "…display is on" 断言）----
-        // 1.5.2 的时间门槛只把误判**推迟**了：巡检「指纹不变最多连跳 5 次」到期后
-        // 会强制复算一轮，那时 20 秒早过了，照样去救、照样白亮（2026-09-19 21:24:38
-        // 实机抓到）。时间分不开「正在入睡」和「真被拔线」，屏幕亮没亮才行 ——
-        // 于是主判据换成 `screenLit`，时间门槛退居「信号读不到」时的兜底。
+        // 1.5.2 的「空置够久就认账」已被实测证伪并删除：门槛一共触发 3 次，3 次全是
+        // 误点亮（显示器正在入睡被当成拔线），救对 0 次。2026-09-28 22:36:19 那次
+        // 「已空置 628 秒」—— 任何时长门槛都拦不住，因为**时间区分不了这两种状态**
+        // （都是「在线列表为空」），只有「屏幕亮没亮」能分。所以时长不再参与判定，
+        // 只剩一条：**亮着才救**。
         ("屏幕熄着 · 一台屏都查不到（入睡中，救了只会平白点亮它）",
          Input(switchOn: true, asleep: false, externalCount: 0,
                builtinDisabledID: 1, builtinDisabledName: "内置屏",
                screensEmptyFor: 300, screenLit: .dark),
+         .idle, nil),
+
+        // 下面三条是「时长门槛已删」的回归。旧逻辑里它们都会因为「空置够久」而放行救援，
+        // 而那一次放行正是 2026-09-28 半夜被平白点亮的原因：屏幕熄着就是熄着，
+        // 空 3 秒和空 628 秒没有区别。
+        ("屏幕熄着 · 已空 25 秒（旧门槛会放行 —— 现在照样不救）",
+         Input(switchOn: true, asleep: true, externalCount: 0,
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screensEmptyFor: 25, screenLit: .dark),
+         .idle, nil),
+
+        ("屏幕熄着 · 已空 628 秒（09-28 那次误点亮的现场：再久也不救）",
+         Input(switchOn: true, asleep: false, externalCount: 0,
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screensEmptyFor: 628, screenLit: .dark),
+         .idle, nil),
+
+        ("屏幕熄着 · 未提供空置时长（时长与判定无关，照样不救）",
+         Input(switchOn: true, asleep: false, externalCount: 0,
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screensEmptyFor: nil, screenLit: .dark),
          .idle, nil),
 
         // 这一条是 1.5.3 的净收益：真黑屏不再需要干等 20 秒。
@@ -269,16 +290,59 @@ func runAutoScenarios() {
                screensEmptyFor: 0, screenLit: .lit),
          .enableBuiltin, 1),
 
-        ("屏幕状态读不到 · 才空 3 秒（兜底门槛仍然按住）",
+        // ---- 2026-09-29：读不到时到底救不救 ----
+        // 三条落点必须一致：读不到 = **不救**，而且不拿时长去猜（猜的那条路已被证伪）。
+        // 选「宁可漏救」的理由是两个方向的代价不对等 —— 误救立刻可见（半夜亮屏，
+        // 还能引发开关振荡，见下面反手保护那组），漏救可自愈（用户一动鼠标屏幕就亮，
+        // 那次显示配置变化会把我们叫醒重新评估，而那时判据通常也恢复可读了）。
+        ("屏幕状态读不到 · 才空 3 秒（不救）",
          Input(switchOn: true, asleep: false, externalCount: 0,
                builtinDisabledID: 1, builtinDisabledName: "内置屏",
-               screensEmptyFor: 3, screenLit: .unreadable("测试：模拟连不上 powerd")),
+               screensEmptyFor: 3, screenLit: .unreadable("测试：模拟读断言失败")),
          .idle, nil),
 
-        ("屏幕状态读不到 · 已空 25 秒（兜底门槛放行，宁可多亮一块屏）",
+        ("屏幕状态读不到 · 已空 25 秒（旧兜底会放行 —— 现在也绝不猜）",
          Input(switchOn: true, asleep: false, externalCount: 0,
                builtinDisabledID: 1, builtinDisabledName: "内置屏",
-               screensEmptyFor: 25, screenLit: nil),
+               screensEmptyFor: 25, screenLit: .unreadable("测试：模拟读断言失败")),
+         .idle, nil),
+
+        ("屏幕状态读不到 · 已空 628 秒（09-28 的现场：再久也不猜）",
+         Input(switchOn: true, asleep: false, externalCount: 0,
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screensEmptyFor: 628, screenLit: .unreadable("测试：模拟读断言失败")),
+         .idle, nil),
+
+        // ---- 2026-09-29：反手保护（我们自己那次写入引起的开关振荡）----
+        // 09-28 22:36:19~23 实机抓到四秒内写了四次：开内屏 → 外接屏的 DP 链路跟着
+        // 恢复上线 → 规则「有外接屏了就关内屏」立刻关掉 → 外接屏又掉线 → 判成黑屏
+        // → 再开 → 又关。用户看到的是两块屏一起闪。
+        // 只保护「关」这一个方向：开内屏是救命的，一秒都不能等。
+        ("刚开回内屏 1 秒 · 有外接屏（别反手关掉它，先按住）",
+         Input(switchOn: true, asleep: false, externalCount: 1,
+               builtinOnlineID: 1, builtinOnlineName: "内置屏",
+               screenLit: .lit, sinceBuiltinEnable: 1),
+         .idle, nil),
+
+        // 边界：窗口是「小于」而不是「小于等于」。正好卡在 4.0 秒上就该放行 ——
+        // 多按住一轮没有收益，只会让内外两块屏多亮一会儿。
+        ("刚开回内屏正好 4.0 秒（= 窗口，放行去关）",
+         Input(switchOn: true, asleep: false, externalCount: 1,
+               builtinOnlineID: 1, builtinOnlineName: "内置屏",
+               screenLit: .lit, sinceBuiltinEnable: 4.0),
+         .disableBuiltin, 1),
+
+        ("没开过内屏 · 有外接屏（反手保护与它无关，正常关）",
+         Input(switchOn: true, asleep: false, externalCount: 1,
+               builtinOnlineID: 1, builtinOnlineName: "内置屏",
+               screenLit: .lit, sinceBuiltinEnable: nil),
+         .disableBuiltin, 1),
+
+        // 硬承诺不受保护影响：刚开回来内屏又掉了（说明它是真需要开），照开不误。
+        ("刚开回内屏 1 秒 · 但内屏又不在线了（开内屏方向不受保护，照救）",
+         Input(switchOn: true, asleep: false, externalCount: 0,
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screenLit: .lit, sinceBuiltinEnable: 1),
          .enableBuiltin, 1),
     ]
 
@@ -297,6 +361,31 @@ func runAutoScenarios() {
         print("\(ok ? "✓" : "✗") \(c.name)")
         print("      判定 \(kindText)  ——  \(plan.reason)")
     }
+    // ---- 反手保护标记 ----
+    // 光看 kind 分不出「被反手保护按住了」和「因为别的原因不动」—— 而这两者在调用方
+    // 那里处置相反：按住的那一轮**不能**记成「已算过」，否则巡检会连跳 5 次（50 秒），
+    // 这段时间里刚插上又拔线的用户就一直黑着。所以把标记本身也钉住。
+    let settleMarks: [(name: String, input: Input, expectDeferred: Bool)] = [
+        ("刚开回内屏 1 秒 · 要关它 → 按住，且带标记",
+         Input(switchOn: true, asleep: false, externalCount: 1,
+               builtinOnlineID: 1, builtinOnlineName: "内置屏",
+               screenLit: .lit, sinceBuiltinEnable: 1), true),
+        ("没开过内屏 · 要关它 → 正常关闭，不带标记",
+         Input(switchOn: true, asleep: false, externalCount: 1,
+               builtinOnlineID: 1, builtinOnlineName: "内置屏", screenLit: .lit), false),
+        ("屏幕熄着 · 不救 → 是「熄着」而不是「被按住」，不带标记",
+         Input(switchOn: true, asleep: false, externalCount: 0,
+               builtinDisabledID: 1, builtinDisabledName: "内置屏", screenLit: .dark), false),
+    ]
+    print("")
+    print("--- 反手保护标记 ---")
+    for c in settleMarks {
+        let plan = DisplayManager.decide(c.input)
+        let ok = plan.deferredBySettle == c.expectDeferred
+        if !ok { failed += 1 }
+        print("\(ok ? "✓" : "✗") \(c.name)  →  deferredBySettle=\(plan.deferredBySettle)")
+    }
+
     // ---- 虚拟屏识别 ----
     // 系统在「所有真实屏都不可用」时会造一台虚拟屏，它 CGDisplayIsBuiltin 返回 0。
     // 不认出来就会被当成「外接屏还接着」，规则干脆不触发，而用户面对的是黑屏。
@@ -321,17 +410,21 @@ func runAutoScenarios() {
     let cands: [(name: String, input: Input, expect: [CGDirectDisplayID])] = [
         ("记录 + 历史都有：记录排第一，历史去重后跟上",
          Input(switchOn: true, asleep: false, externalCount: 0,
-               builtinDisabledID: 3, knownBuiltinIDs: [1, 3, 7]),
+               builtinDisabledID: 3, knownBuiltinIDs: [1, 3, 7],
+               screenLit: .lit),
          [3, 1, 7]),
         ("只有历史 id（关闭记录丢了）",
-         Input(switchOn: true, asleep: false, externalCount: 0, knownBuiltinIDs: [1, 7]),
+         Input(switchOn: true, asleep: false, externalCount: 0, knownBuiltinIDs: [1, 7],
+               screenLit: .lit),
          [1, 7]),
         ("什么都没有 → 拿不到候补，只能交给系统",
-         Input(switchOn: true, asleep: false, externalCount: 0),
+         Input(switchOn: true, asleep: false, externalCount: 0,
+               screenLit: .lit),
          []),
         ("有外接屏时不需要候选（关内屏的 id 就在眼前）",
          Input(switchOn: true, asleep: false, externalCount: 1,
-               builtinOnlineID: 1, builtinOnlineName: "内置屏"),
+               builtinOnlineID: 1, builtinOnlineName: "内置屏",
+               screenLit: .lit),
          []),
     ]
     print("")
@@ -438,10 +531,11 @@ func runAutoScenarios() {
     }
 
     print("")
+    let total = cases.count + cands.count + settleMarks.count + vs.count + ps.count + mms.count
     if failed == 0 {
-        print("全部 \(cases.count + cands.count + vs.count + ps.count + mms.count) 条通过")
+        print("全部 \(total) 条通过")
     } else {
-        print("✗ \(failed)/\(cases.count + cands.count + vs.count + ps.count + mms.count) 条不符合预期")
+        print("✗ \(failed)/\(total) 条不符合预期")
     }
     exit(failed == 0 ? 0 : 1)
 }

@@ -196,8 +196,30 @@ extension DisplayManager {
     /// 熄屏那一刻释放。2026-09-19 本机核对 `pmset -g log`：该断言每一次 `Released`
     /// 都精确落在 `Display is turned off` 的同一秒，5 次全中（含自然熄屏与强制熄屏）。
     ///
-    /// - Returns: `.lit` 亮着 / `.dark` 熄着 / `.unreadable(原因)` 读不到（判定应退回时间门槛）
+    /// 读断言最多试几次（见 `screenIsLit`）。
+    private static let screenLitReadAttempts = 3
+
+    /// - Returns: `.lit` 亮着 / `.dark` 熄着 / `.unreadable(原因)` 读不到（判定按住不救）
+    ///
+    /// 读不到时会**先重试**再下结论：这个读取会偶发失败（2026-09-28 22:36:19 实测
+    /// 「返回值不是字典」，而同一进程在那之前之后都读得好好的）。失败的下游后果不轻 ——
+    /// 判定会落进「不救」。那虽然比误点亮安全，但白丢一次真黑屏的救援机会没道理，
+    /// 而这类失败实测隔几十毫秒就自愈。
     func screenIsLit() -> ScreenLight {
+        var last: ScreenLight = .unreadable("未尝试")
+        for attempt in 1...Self.screenLitReadAttempts {
+            last = screenIsLitOnce()
+            guard case .unreadable = last, attempt < Self.screenLitReadAttempts else { return last }
+            // 让出 25ms 再读，连打三次没有意义。
+            // 用 RunLoop 让步而不是 sleep：这条路径随时可能跑在主线程（菜单打开、
+            // 配置变化通知都会走到），睡下去会把菜单一起冻住。
+            RunLoop.current.run(until: Date().addingTimeInterval(0.025))
+        }
+        return last
+    }
+
+    /// 读一次，不重试。
+    private func screenIsLitOnce() -> ScreenLight {
         var raw: Unmanaged<CFDictionary>?
         let ret = IOPMCopyAssertionsByProcess(&raw)
         guard ret == kIOReturnSuccess else {
@@ -238,7 +260,7 @@ extension DisplayManager {
         switch screenIsLit() {
         case .lit:  return "屏幕亮着"
         case .dark: return "屏幕熄着"
-        case .unreadable(let why): return "读不到（\(why)）—— 判定会退回时间门槛"
+        case .unreadable(let why): return "读不到（\(why)）—— 判定会按住不救（不猜）"
         }
     }
 
