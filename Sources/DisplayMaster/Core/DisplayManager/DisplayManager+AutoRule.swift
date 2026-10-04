@@ -49,6 +49,30 @@ private enum BuiltinRestoreTiming {
     /// 4 秒留了一倍余量，而最坏代价是「插上外接屏后内屏多亮 4 秒」。
     static let reverseSettleDelay: TimeInterval = 4
 
+    /// 「一台屏都查不到」这个状态要**持续**这么久，才允许把救援提交出去（秒）。
+    ///
+    /// 起因是 2026-10-04 排查一条用户反馈（「外接显示器睡眠时用外接键盘唤不醒电脑」）。
+    /// 逐秒对齐 `pmset -g log` 与应用日志后，本机 4 次系统唤醒**全部**是同一个形状：
+    ///
+    ///     系统唤醒（HID Activity）
+    ///       → 在线 [无]（内屏被我们关着，外接屏还在重协商 DP 链路）
+    ///       → **1~2 秒后我们就提交了一次显示配置**去补开内屏
+    ///       → 再过 1~3 秒外接屏才回来
+    ///
+    /// 也就是说：**我们在系统正在重建显示配置的那一秒里，插进去提交了自己的配置。**
+    /// 这不是判据错，而是「状态刚形成就动手」—— 那一刻的观测（列表为空 + 屏幕亮着）
+    /// 和「真黑屏」一模一样，但它其实是一个**过渡态**，几秒后会自己消失。
+    ///
+    /// ⚠️ 这**不是**回到 §13.5 那条被实测删掉的 20 秒门槛。那条错在**拿时长顶替判据**：
+    /// 「屏幕亮不亮」读不到时，用「空置够久」当放行条件，于是「显示器正在入睡」被当成
+    /// 「真被拔线」（3 次触发 3 次误点亮）。这里的前提完全不同 —— 判据（屏幕亮着）已经
+    /// 成立并优先判过，时长只用来回答一个更小的问题：**这个状态稳住了没有**。
+    /// 所以取值差一个数量级（3 秒 vs 20 秒），而且它只推迟动手，不改变动不动手的结论。
+    ///
+    /// 取值依据：实测唤醒后列表为空的窗口是 1~2 秒，取 3 秒留一倍余量。
+    /// 最坏代价是「真拔线时多等 3 秒才亮屏」—— 比删掉的那条（20 秒）小得多。
+    static let rescueConfirmDelay: TimeInterval = 3
+
     /// 连续失败后的退避阶梯（秒）。见 `rescueGateAllowsAttempt`。
     ///
     /// 只对「输入一点没变、上一次又失败了」的轮次生效。真变化（插拔、开关盖、
@@ -130,17 +154,27 @@ extension DisplayManager {
         var knownBuiltinIDs: [CGDirectDisplayID] = []
         /// 「一台能看的屏都查不到」这个状态已经持续了几秒。`nil` = 当前不是这个状态。
         ///
-        /// ⚠️ **它不参与任何判定**，只用来把「空置多久了」写进理由文本。
-        /// 复盘时这一项是分水岭：2026-09-28 那次误点亮之所以能一眼定性成
-        /// 「显示器睡了十分钟被当成拔线」而不是「刚拔线」，全靠这个数（628 秒）。
+        /// 它在判定里有一个**很小**的职责：状态刚形成时先别动手（见
+        /// `BuiltinRestoreTiming.rescueConfirmDelay`）。除此之外它就是把
+        /// 「空置多久了」写进理由文本 —— 复盘时这一项是分水岭：2026-09-28 那次误点亮
+        /// 之所以能一眼定性成「显示器睡了十分钟被当成拔线」而不是「刚拔线」，
+        /// 全靠这个数（628 秒）。
         ///
-        /// 1.5.2 曾拿它当救援门槛（「空置 20 秒才认账」），已被实测证伪并删除：
-        /// 门槛一共触发 3 次、3 次全是误点亮、救对 0 次，因为**时间区分不了
-        /// 「正在入睡」和「真被拔线」**（都是「在线列表为空」）—— 见 `decide`。
+        /// ⚠️ 别把它和 1.5.2 那条被删掉的门槛搞混。那条错在**拿时长顶替判据**：
+        /// 「屏幕亮不亮」读不到时用「空置 20 秒」当放行条件，于是「显示器正在入睡」
+        /// 被当成「真被拔线」（触发 3 次、3 次全误点亮、救对 0 次）。现在判据是
+        /// `screenLit`，时长只在判据成立之后回答「稳住了没有」，量级也差一个数量级。
+        ///
+        /// `nil` 时**不因此按住**（照旧救）。这是全文唯一一处「不知道就照旧动手」，
+        /// 理由是方向：这条去抖失灵只会退回今天的行为（在唤醒窗口里插一脚），
+        /// 而反过来选「不知道就不救」的话，字段万一哪天没传上，救援就**永远不会发生**
+        /// 且不留任何痕迹 —— 那是拿黑屏去换一个我们本来就不缺的保护。
+        /// 生产路径上它不可能为 nil：设它的条件与救援分支的前置条件逐字相同。
         var screensEmptyFor: TimeInterval?
         /// 屏幕（背光）此刻的状态。
         ///
-        /// 这是救援分支**唯一**的放行依据，来源是 powerd 的 `"…display is on"` 断言
+        /// 这是救援分支**主要**的放行依据（另有一道「状态稳住了没有」的去抖，见
+        /// `screensEmptyFor`），来源是 powerd 的 `"…display is on"` 断言
         /// （见 `DisplayManager.screenIsLit()`），**不依赖显示器在不在线**。
         ///
         /// 故意不给默认值：调用方必须**明确说出**这一刻屏幕是什么状态，少写一个字
@@ -185,10 +219,12 @@ extension DisplayManager {
         /// 试不中的 id 只是失败一次，代价远小于「一块屏都开不回来」。
         /// 关内屏时为空 —— 关的时候屏就在眼前，id 必然是准的。
         var candidateIDs: [CGDirectDisplayID] = []
-        /// 这个结论被「反手保护」按住了：先不动手，等我们那次写入的影响散掉。
+        /// 这个结论被某道「先别动」的闸门按住了（反手保护，或「状态刚形成」的去抖）。
         ///
-        /// 调用方据此**不要**把它记成「这一轮算过了」—— 同一份输入再算一遍结论
-        /// 还是「按住」，但窗口一过就不是了；记了会让巡检连跳 5 次（50 秒）。
+        /// 两种闸门共用这一个标记，因为调用方对它们的处置**相同**，而且那个处置
+        /// 和普通 idle 相反：**不要**把它记成「这一轮算过了」—— 同一份输入再算一遍
+        /// 结论还是「按住」，但窗口一过就不是了；记了会让巡检连跳 5 次（50 秒），
+        /// 而那段时间里刚拔线的用户就一直黑着。带这个标记的轮次会另排一次到点复算。
         var deferredBySettle: Bool = false
 
         static func idle(_ reason: String) -> AutoBuiltinPlan {
@@ -244,7 +280,7 @@ extension DisplayManager {
                 return .idle("屏幕已经熄了，现在救只会平白点亮它，等它亮起来再评估"
                              + emptyDurationSuffix(i))
             case .lit:
-                break                        // 屏幕亮着 → 真黑屏，立即救，一秒不等
+                break                        // 屏幕亮着 → 像是真黑屏，但要再过下面那道去抖
             case .unreadable(let why):
                 // 读不到 → **不救，也不拿时长去猜**。
                 //
@@ -264,6 +300,27 @@ extension DisplayManager {
                 // 兜底能不能读出来另说：`screenIsLit()` 里已经先重试过了。
                 return .idle("屏幕亮不亮读不到（\(why)）—— 不猜，等它亮起来再评估"
                              + emptyDurationSuffix(i))
+            }
+
+            // ---- 状态刚形成时，别抢在系统前面动手 ----
+            //
+            // 走到这里的观测是「列表为空 + 屏幕亮着」，看着就是真黑屏。但这个观测还有一个
+            // 成因是**过渡态**：系统正在唤醒 / 显示配置正在重建（2026-10-04 实测，见
+            // `BuiltinRestoreTiming.rescueConfirmDelay` 里那段逐秒时间线）。过渡态几秒后
+            // 会自己消失，而我们在那一秒里提交的显示配置，正好插进系统自己的重建过程。
+            //
+            // 所以这里只做一件事：**要求这个状态稳住一会儿**。注意它不是「拿时长判黑屏」——
+            // 屏幕亮着这个判据已经在上面判过且是放行的，时长只回答「稳住了没有」。
+            if let empty = i.screensEmptyFor,
+               empty < BuiltinRestoreTiming.rescueConfirmDelay {
+                return AutoBuiltinPlan(
+                    kind: .idle, displayID: nil, displayName: "",
+                    reason: "一台屏都查不到才 \(String(format: "%.1f", empty)) 秒"
+                          + "（不到 \(Int(BuiltinRestoreTiming.rescueConfirmDelay)) 秒）—— "
+                          + "这个状态可能刚形成（最常见的是系统正在唤醒、外接屏还在重协商 DP），"
+                          + "先等它落定；真黑屏不会因为这几秒跑掉",
+                    deferredBySettle: true
+                )
             }
 
             // 内屏的 id 优先取「已关闭」记录（那是本应用关的，最可信），
@@ -405,6 +462,15 @@ extension DisplayManager {
     func reverseSettleRemainingSeconds() -> TimeInterval? {
         guard let at = lastBuiltinEnableAt else { return nil }
         return max(0, BuiltinRestoreTiming.reverseSettleDelay - Date().timeIntervalSince(at))
+    }
+
+    /// 诊断用：「状态刚形成」这道去抖还剩多少秒（`nil` = 当前不在「一台屏都查不到」的状态）。
+    ///
+    /// 和 `reverseSettleRemainingSeconds()` 分开两条打出来，是因为它们按住的**是不同的事**，
+    /// 排查时要能分清这次没救是因为「空得太短」还是「刚自己动过手」。
+    func rescueConfirmRemainingSeconds() -> TimeInterval? {
+        guard let since = screensEmptySince else { return nil }
+        return max(0, BuiltinRestoreTiming.rescueConfirmDelay - Date().timeIntervalSince(since))
     }
 
     // MARK: - 救援闸门：别让「救不回来」变成常驻发热
@@ -594,11 +660,12 @@ extension DisplayManager {
 
         let plan = autoBuiltinPlan()
 
-        // ---- 反手保护按住的那一轮 ----
-        // 它是 idle，但**不能**按普通 idle 处理：
+        // ---- 被「先别动」的闸门按住的那一轮 ----
+        // 两道闸门共用这一条出路：反手保护（刚自己开过内屏）和状态去抖（列表刚空掉）。
+        // 它拿到的是 idle，但**不能**按普通 idle 处理：
         //   · 不记「已算过」—— 同一份输入再算一遍结论还是「按住」，而窗口一过就不是了。
-        //     记了会让巡检按 maxPeriodicSkips 连跳 5 次（50 秒），那段时间里
-        //     「刚插上又立刻拔线」的用户就一直黑着。
+        //     记了会让巡检按 maxPeriodicSkips 连跳 5 次（50 秒），那段时间里刚拔线的
+        //     用户就一直黑着。
         //   · 到点自己再算一次，别干等下一个巡检周期（见 scheduleSettleRecheck）。
         if plan.deferredBySettle {
             lastIdleFingerprint = nil
@@ -753,6 +820,14 @@ extension DisplayManager {
             guard let self, myChain == self.restoreChain else { return }
             // 重新判定：也许这期间内屏已经被系统或用户打开了
             let plan = self.autoBuiltinPlan()
+            if plan.deferredBySettle {
+                // 不是「不需要救」，而是「这个状态刚形成，还不到时候」—— 交回给去抖那条
+                // 到点复算，重试链就到此为止（继续留在链上只会一遍遍撞同一道闸门）。
+                self.ruleLog("重试前复查：\(plan.reason)")
+                self.lastIdleFingerprint = nil
+                self.scheduleSettleRecheck()
+                return
+            }
             guard plan.kind == .enableBuiltin else {
                 self.ruleLog("重试前复查：内屏已不需要打开，停止重试")
                 return
@@ -766,23 +841,34 @@ extension DisplayManager {
         }
     }
 
-    // MARK: - 反手保护的到点复算
+    // MARK: - 「先别动」那两道闸门的到点复算
 
-    /// 反手保护的窗口一过，立刻把判定重算一次。
+    /// 闸门窗口一过，立刻把判定重算一次。
     ///
-    /// 为什么不交给下一次巡检：巡检间隔 10 秒，而保护窗口只有 4 秒 —— 不走这条捷径
-    /// 的话，「刚插上外接屏又立刻拔线」的用户要对着黑屏多等一个巡检周期。代价只是
-    /// 一个延后几秒的主线程回调，比开一条重试链便宜得多。
+    /// 为什么不交给下一次巡检：巡检间隔 10 秒，而两道窗口分别是 4 秒和 3 秒 —— 不走这条
+    /// 捷径的话，「刚插上外接屏又立刻拔线」和「真拔线」的用户都要对着黑屏多等一个巡检
+    /// 周期。代价只是一个延后几秒的主线程回调，比开一条重试链便宜得多。
+    ///
+    /// 两道窗口各算各的剩余时间，**取最早到期的那个**回来复算：早回来一次只是再判一遍
+    /// （另一道还没过就再排一次），比押错窗口要安全。只有一道在计时时就是它自己。
     private func scheduleSettleRecheck() {
-        guard let at = lastBuiltinEnableAt else { return }
-        let wait = max(0, BuiltinRestoreTiming.reverseSettleDelay
-                          - Date().timeIntervalSince(at)) + 0.3
+        var waits: [TimeInterval] = []
+        if let at = lastBuiltinEnableAt {
+            waits.append(max(0, BuiltinRestoreTiming.reverseSettleDelay
+                                - Date().timeIntervalSince(at)))
+        }
+        if let since = screensEmptySince {
+            waits.append(max(0, BuiltinRestoreTiming.rescueConfirmDelay
+                                - Date().timeIntervalSince(since)))
+        }
+        guard let remaining = waits.min() else { return }
+        let wait = remaining + 0.3
         settleRecheckChain += 1
         let myChain = settleRecheckChain
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-            // 期间又开过一次内屏的话，这条已经过期了（新的那次自己会排一条）。
+            // 期间又动过一次手的话，这条已经过期了（新的那次自己会排一条）。
             guard let self, myChain == self.settleRecheckChain else { return }
-            self.applyAutoBuiltinRule(force: true, source: "反手保护到期", quiet: true)
+            self.applyAutoBuiltinRule(force: true, source: "静默期到期", quiet: true)
         }
     }
 

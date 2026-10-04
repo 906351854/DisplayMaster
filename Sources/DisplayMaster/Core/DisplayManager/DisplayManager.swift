@@ -178,9 +178,16 @@ final class DisplayManager {
     /// 「一台能看的屏都查不到」是什么时候开始的。非 nil 表示当前正处于这个状态，
     /// 一恢复就清空 —— 于是它天然表达「已经空了多少秒」。
     ///
-    /// ⚠️ **不参与判定**，只写进理由文本供复盘。1.5.2 曾拿它当救援门槛
-    /// （「空置 20 秒才认账」），已被实测证伪并删除：门槛触发 3 次、3 次全是误点亮 ——
-    /// 时间区分不了「显示器正在入睡」和「真的没屏了」，两者观测完全一样。
+    /// **参与判定，但只参与一道很短的去抖**（3 秒，见
+    /// `BuiltinRestoreTiming.rescueConfirmDelay`）：状态刚形成的那几秒里先按住不动，
+    /// 因为唤醒瞬间系统必然经过一个「一台屏都查不到」的过渡态。除此之外它只是
+    /// 写进理由文本供复盘。
+    ///
+    /// ⚠️ **不要把它改回长门槛。** 1.5.2 曾拿它当救援门槛（「空置 20 秒才认账」），
+    /// 已被实测证伪并删除：门槛触发 3 次、3 次全是误点亮 —— 秒级的时间区分不了
+    /// 「显示器正在入睡」和「真的没屏了」，两者观测完全一样。3 秒和 20 秒差一个
+    /// 数量级，拦的是**完全不同的东西**：前者拦「状态还没落定」，后者想拦「这是不是
+    /// 假黑屏」——后者做不到，别再试。
     var screensEmptySince: Date?
 
     /// 上一次由本应用亲手**打开**内屏是什么时候（反手保护的计时起点）。
@@ -190,7 +197,10 @@ final class DisplayManager {
     /// 2026-09-28 22:36 实机抓到四秒内写了四次。见
     /// `BuiltinRestoreTiming.reverseSettleDelay` 与 `applyReverseSettle`。
     var lastBuiltinEnableAt: Date?
-    /// 「反手保护到期后重算一次」这条延时任务的编号（用法同 `restoreChain`）。
+    /// 「静默期到期后重算一次」这条延时任务的编号（用法同 `restoreChain`）。
+    ///
+    /// 静默期有两个来源，取**先到期**的那个：反手保护（`lastBuiltinEnableAt` +  `reverseSettleDelay`）
+    /// 和状态去抖（`screensEmptySince` + `rescueConfirmDelay`）。见 `scheduleSettleRecheck`。
     var settleRecheckChain = 0
     /// 救援分支「按住」的日志限频戳（见 `shouldLogIdleRescue`）。
     var lastIdleRescueLogAt: Date?

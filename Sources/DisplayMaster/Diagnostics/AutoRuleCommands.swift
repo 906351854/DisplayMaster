@@ -39,11 +39,16 @@ func runAutoTest() {
     // 而「判据坏了」和「屏幕真熄着」在没有这几行时长得一模一样。
     print("屏幕亮灭     : " + dm.describeScreenLight())
     print("空置时长     : " + (dm.screensEmptySince
-          .map { "\(Int(Date().timeIntervalSince($0))) 秒（只进理由，不参与判定）" }
+          .map { "\(Int(Date().timeIntervalSince($0))) 秒" }
           ?? "（当前不是「一台屏都查不到」的状态）"))
+    // 两道「先别动」的闸门分开打：它们按住的是不同的事，混成一行就分不清
+    // 这次没救是因为「状态刚形成」还是「我们刚自己动过手」。
     print("反手保护     : " + (dm.reverseSettleRemainingSeconds()
           .map { $0 > 0 ? String(format: "还剩 %.1f 秒（窗口内不执行「关内屏」）", $0) : "窗口已过" }
           ?? "没由本应用打开过内屏（不设限）"))
+    print("救援去抖     : " + (dm.rescueConfirmRemainingSeconds()
+          .map { $0 > 0 ? String(format: "还剩 %.1f 秒（状态刚形成，先不提交救援）", $0) : "窗口已过（够了）" }
+          ?? "当前不在「一台屏都查不到」的状态"))
     print("--- 在线显示器原始属性 ---")
     for id in dm.debugOnlineIDs() {
         let v = CGDisplayVendorNumber(id)
@@ -283,11 +288,36 @@ func runAutoScenarios() {
                screensEmptyFor: nil, screenLit: .dark),
          .idle, nil),
 
-        // 这一条是 1.5.3 的净收益：真黑屏不再需要干等 20 秒。
-        ("屏幕亮着 · 一台屏都查不到（真黑屏，立即救，一秒都不等）",
+        // 这一条是 1.5.3 的净收益：真黑屏不再需要干等 20 秒（旧门槛）。
+        // 2026-10-04 又补了一道**很短**的去抖，见 BuiltinRestoreTiming.rescueConfirmDelay：
+        // 观测到「列表为空 + 屏幕亮着」不等于立刻动手 —— 这个观测还有一个成因是过渡态
+        // （系统正在唤醒、外接屏还在重协商 DP），那时提交配置会插进系统的重建过程。
+        ("屏幕亮着 · 刚冒出来 0 秒（别抢在系统前面，按住）",
          Input(switchOn: true, asleep: false, externalCount: 0,
                builtinDisabledID: 1, builtinDisabledName: "内置屏",
                screensEmptyFor: 0, screenLit: .lit),
+         .idle, nil),
+
+        // 10-04 17:54 的现场：系统唤醒后 2 秒，列表为空、屏幕亮着，
+        // 当时我们就在这一刻提交了一次显示配置。这份输入必须被按住。
+        ("屏幕亮着 · 空了 2 秒（10-04 唤醒现场：按住，别插进系统的重建过程）",
+         Input(switchOn: true, asleep: false, externalCount: 0,
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screensEmptyFor: 2, screenLit: .lit),
+         .idle, nil),
+
+        // 边界：去抖是「小于」而不是「小于等于」。正好卡在 3.0 秒上就放行 ——
+        // 多按住一轮没有收益，只会让真黑屏的人多黑几秒。
+        ("屏幕亮着 · 正好空了 3.0 秒（= 去抖窗口，放行去救）",
+         Input(switchOn: true, asleep: false, externalCount: 0,
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screensEmptyFor: 3.0, screenLit: .lit),
+         .enableBuiltin, 1),
+
+        ("屏幕亮着 · 已空 25 秒（状态稳住了，救）",
+         Input(switchOn: true, asleep: false, externalCount: 0,
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screensEmptyFor: 25, screenLit: .lit),
          .enableBuiltin, 1),
 
         // ---- 2026-09-29：读不到时到底救不救 ----
@@ -338,8 +368,11 @@ func runAutoScenarios() {
                screenLit: .lit, sinceBuiltinEnable: nil),
          .disableBuiltin, 1),
 
-        // 硬承诺不受保护影响：刚开回来内屏又掉了（说明它是真需要开），照开不误。
-        ("刚开回内屏 1 秒 · 但内屏又不在线了（开内屏方向不受保护，照救）",
+        // 硬承诺不受反手保护影响：刚开回来内屏又掉了（说明它是真需要开），照开不误。
+        // 注意这份输入**没给空置时长**（= 没说这个状态空了多久）→ 去抖不因此按住。
+        // 这是刻意选的方向：见 AutoBuiltinInput.screensEmptyFor 的说明 —— 去抖失灵只是
+        // 退回今天的行为，而选「不知道就不救」的话，字段万一没传上，救援会永远不发生。
+        ("刚开回内屏 1 秒 · 内屏又不在线（没给空置时长 → 去抖不按住，照救）",
          Input(switchOn: true, asleep: false, externalCount: 0,
                builtinDisabledID: 1, builtinDisabledName: "内置屏",
                screenLit: .lit, sinceBuiltinEnable: 1),
@@ -361,15 +394,24 @@ func runAutoScenarios() {
         print("\(ok ? "✓" : "✗") \(c.name)")
         print("      判定 \(kindText)  ——  \(plan.reason)")
     }
-    // ---- 反手保护标记 ----
-    // 光看 kind 分不出「被反手保护按住了」和「因为别的原因不动」—— 而这两者在调用方
+    // ---- 「先别动」标记 ----
+    // 光看 kind 分不出「被闸门按住了」和「因为别的原因不动」—— 而这两者在调用方
     // 那里处置相反：按住的那一轮**不能**记成「已算过」，否则巡检会连跳 5 次（50 秒），
     // 这段时间里刚插上又拔线的用户就一直黑着。所以把标记本身也钉住。
+    // 两道闸门（反手保护 / 救援去抖）共用这一个标记，各自的代表用例都在下面。
     let settleMarks: [(name: String, input: Input, expectDeferred: Bool)] = [
-        ("刚开回内屏 1 秒 · 要关它 → 按住，且带标记",
+        ("刚开回内屏 1 秒 · 要关它 → 反手保护按住，且带标记",
          Input(switchOn: true, asleep: false, externalCount: 1,
                builtinOnlineID: 1, builtinOnlineName: "内置屏",
                screenLit: .lit, sinceBuiltinEnable: 1), true),
+        ("空了 1 秒 · 要救它 → 救援去抖按住，同样带标记",
+         Input(switchOn: true, asleep: false, externalCount: 0,
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screensEmptyFor: 1, screenLit: .lit), true),
+        ("空了 25 秒 · 要救它 → 状态已稳住，正常救援，不带标记",
+         Input(switchOn: true, asleep: false, externalCount: 0,
+               builtinDisabledID: 1, builtinDisabledName: "内置屏",
+               screensEmptyFor: 25, screenLit: .lit), false),
         ("没开过内屏 · 要关它 → 正常关闭，不带标记",
          Input(switchOn: true, asleep: false, externalCount: 1,
                builtinOnlineID: 1, builtinOnlineName: "内置屏", screenLit: .lit), false),
@@ -378,7 +420,7 @@ func runAutoScenarios() {
                builtinDisabledID: 1, builtinDisabledName: "内置屏", screenLit: .dark), false),
     ]
     print("")
-    print("--- 反手保护标记 ---")
+    print("--- 「先别动」闸门标记 ---")
     for c in settleMarks {
         let plan = DisplayManager.decide(c.input)
         let ok = plan.deferredBySettle == c.expectDeferred
