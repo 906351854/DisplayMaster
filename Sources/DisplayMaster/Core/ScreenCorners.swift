@@ -28,11 +28,9 @@ enum ScreenCornerKind: CaseIterable {
 /// 其余三个角统一按左上角的形状画，再靠镜像变换摆过去。
 final class CornerMaskView: NSView {
     let kind: ScreenCornerKind
-    let radius: CGFloat
 
-    init(frame: NSRect, kind: ScreenCornerKind, radius: CGFloat) {
+    init(frame: NSRect, kind: ScreenCornerKind) {
         self.kind = kind
-        self.radius = radius
         super.init(frame: frame)
     }
 
@@ -42,7 +40,14 @@ final class CornerMaskView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let r = radius
+
+        // ⚠️ 半径取自 **bounds**，不是外面算出来的那个数。
+        //
+        // 窗口的实际尺寸会被系统 snap（请求 38.88 → 实际 39），若仍按 38.88 画，
+        // 贴着屏幕边缘那 0.12pt 就是透明的 —— 肉眼是「屏幕边缘一条灰白细线」，
+        // 角尖处还多一个小白点（2026-11-15 用户实拍反馈）。
+        // 从 bounds 反推，路径与窗口边界永远严丝合缝：窗口贴到哪，黑就盖到哪。
+        let r = min(bounds.width, bounds.height)
         ctx.saveGState()
         ctx.translateBy(x: kind.mirrorsX ? bounds.width : 0,
                         y: kind.mirrorsY ? bounds.height : 0)
@@ -163,7 +168,7 @@ final class ScreenCorners {
         for screen in screens {
             let r = radius(for: screen)
             for kind in ScreenCornerKind.allCases {
-                windows.append(makeWindow(kind: kind, in: screen.frame, radius: r))
+                windows.append(makeWindow(kind: kind, in: screen, radius: r))
             }
         }
         lastSignature = sig
@@ -214,12 +219,46 @@ final class ScreenCorners {
     }
 
     func radius(for screen: NSScreen) -> CGFloat {
-        Self.radius(width: screen.frame.width, height: screen.frame.height, scale: scale)
+        let raw = Self.radius(width: screen.frame.width, height: screen.frame.height, scale: scale)
+        return Self.pixelAligned(raw, scale: screen.backingScaleFactor)
+    }
+
+    /// 把长度对齐到**整物理像素**（向上取整：宁可大一点）。
+    ///
+    /// 🔴 这一行决定了「圆角贴不贴边」（2026-11-15 用户实拍反馈后定位）：
+    /// 半径 38.88pt 在 2x 屏上是 77.76 个物理像素，圆的边界落在像素**中间**，
+    /// 抗锯齿于是让贴着屏幕边缘那一行只覆盖约 40% —— 肉眼就是「屏幕边缘一条
+    /// 灰白细线」，角尖处还多一个小白点。探针实测：r=38.88 时顶边像素是
+    /// `(11,21,31)`，取整到 r=39 后变成 `(0,0,0)`；同一组窗口铺满纯黑时边缘也是
+    /// `(0,0,0)`，证明窗口本身不羽化，问题只在分数半径。
+    ///
+    /// ⚠️ 别改成「四舍五入」到最近整数：38.4pt 在 2x 上是 76.8px → 77px = 38.5pt，
+    /// 仍然不是整数点，某些屏幕位置又会落回半像素。一律向上取到像素网格才稳。
+    static func pixelAligned(_ v: CGFloat, scale: CGFloat) -> CGFloat {
+        guard scale > 0 else { return v.rounded(.up) }
+        return (v * scale).rounded(.up) / scale
+    }
+
+    /// 把矩形**向外**扩到物理像素网格上。
+    ///
+    /// 半径对齐之后四条边通常已经落在网格上；这一层是给「屏幕原点本身带小数」
+    /// 的副屏兜底（缩放过的屏，`NSScreen.frame.minX` 可能是 0.5 之类）。
+    /// 方向只能向外：多盖的那零点几像素落在屏幕外，看不见；少盖就是一条缝。
+    static func outwardAligned(_ r: NSRect, scale: CGFloat) -> NSRect {
+        guard scale > 0 else { return r }
+        let x0 = (r.minX * scale).rounded(.down) / scale
+        let y0 = (r.minY * scale).rounded(.down) / scale
+        let x1 = (r.maxX * scale).rounded(.up) / scale
+        let y1 = (r.maxY * scale).rounded(.up) / scale
+        return NSRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
     }
 
     /// 某个角的小窗在全局屏幕坐标系里的位置。
     ///
     /// 全局坐标原点在**主屏左下**、y 向上，所以「顶」对应 `frame.maxY`。
+    ///
+    /// 这是**请求**位置；真正建窗时会再经 `outwardAligned` 向外贴到像素网格上
+    /// （可能会大出不到 1 个像素，那点落在屏幕外，看不见）。
     static func rect(for kind: ScreenCornerKind,
                      in frame: NSRect, radius r: CGFloat) -> NSRect {
         let x = (kind == .topLeft || kind == .bottomLeft) ? frame.minX : frame.maxX - r
@@ -237,8 +276,9 @@ final class ScreenCorners {
     // MARK: - 建窗
 
     private func makeWindow(kind: ScreenCornerKind,
-                            in frame: NSRect, radius r: CGFloat) -> NSWindow {
-        let rect = Self.rect(for: kind, in: frame, radius: r)
+                            in screen: NSScreen, radius r: CGFloat) -> NSWindow {
+        let rect = Self.outwardAligned(Self.rect(for: kind, in: screen.frame, radius: r),
+                                       scale: screen.backingScaleFactor)
         let w = NSWindow(contentRect: rect, styleMask: .borderless,
                          backing: .buffered, defer: false)
         w.isOpaque = false
@@ -264,7 +304,7 @@ final class ScreenCorners {
                                 .ignoresCycle, .fullScreenAuxiliary]
 
         w.contentView = CornerMaskView(frame: NSRect(origin: .zero, size: rect.size),
-                                       kind: kind, radius: r)
+                                       kind: kind)
         w.orderFrontRegardless()
         return w
     }

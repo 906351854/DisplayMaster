@@ -77,6 +77,15 @@ func runCornerScenarios() {
               + (ok ? "" : "   (期望 \(String(format: "%.2f", want))pt)"))
     }
 
+    func checkPixel(_ name: String, _ v: CGFloat, _ scale: CGFloat, _ want: CGFloat) {
+        total += 1
+        let got = ScreenCorners.pixelAligned(v, scale: scale)
+        let ok = abs(got - want) < 0.001
+        if ok { pass += 1 }
+        print("\(ok ? "✓" : "✗") \(name)  →  \(String(format: "%.2f", got))pt"
+              + (ok ? "" : "   (期望 \(String(format: "%.2f", want))pt)"))
+    }
+
     print("\n--- 半径：按屏宽取比例 ---")
     checkRadius("2880×1620 · 标准档（本机 Mi Monitor）", w: 2880, h: 1620, scale: 0.0135, want: 38.88)
     checkRadius("1512×982 · 标准档（14 寸 MacBook Pro 的比例来源）",
@@ -107,6 +116,44 @@ func runCornerScenarios() {
           "(2880.0, 1054.0, 26.0, 26.0)")
     check("副屏右下", fmtRect(ScreenCorners.rect(for: .bottomRight, in: side, radius: 26)),
           "(4774.0, 0.0, 26.0, 26.0)")
+
+    print("\n--- 像素对齐：贴边不能留缝（用户症状 =「屏幕边缘一条灰白细线」）---")
+    // 半径若带小数，圆的边界落在物理像素中间，抗锯齿只盖住那一行的一部分。
+    // 2x 屏上 38.88pt = 77.76px，实测边缘像素 (11,21,31)（≈40% 黑）；
+    // 取整到 39pt 后变成 (0,0,0)。这不是观感问题，是能用像素值验的。
+    checkPixel("38.88pt @2x → 39（本机：77.76px 落在像素中间）", 38.88, 2, 39)
+    checkPixel("38.4pt @2x → 38.5（76.8px → 77px，仍取整像素）", 38.4, 2, 38.5)
+    checkPixel("38.4pt @1x → 39（非 Retina 只有整点可用）", 38.4, 1, 39)
+    checkPixel("39pt @2x → 39（已在网格上，不该被推动）", 39, 2, 39)
+    checkPixel("20.412pt @2x（14 寸折算）→ 20.5", 20.412, 2, 20.5)
+    checkPixel("25.92pt @2x（1080p 标准档）→ 26", 25.92, 2, 26)
+
+    total += 1
+    let q = ScreenCorners.outwardAligned(
+        NSRect(x: 0, y: 1581.12, width: 38.88, height: 38.88), scale: 2)
+    let qOK = fmtRect(q) == "(0.0, 1581.0, 39.0, 39.0)"
+    if qOK { pass += 1 }
+    print("\(qOK ? "✓" : "✗") 矩形向外对齐（只许大、不许小）  →  \(fmtRect(q))"
+          + (qOK ? "" : "   (期望 (0.0, 1581.0, 39.0, 39.0))"))
+
+    // 最贴近症状的一条：真实参数算出的四个角，每条边都必须落在整像素上。
+    // 只要有一条不在网格上，那一行就会变淡 —— 而「三个角好、一个角有线」极其难查。
+    let realR = ScreenCorners.pixelAligned(38.88, scale: 2)
+    var offGrid: [String] = []
+    for k in ScreenCornerKind.allCases {
+        let w = ScreenCorners.outwardAligned(
+            ScreenCorners.rect(for: k, in: main, radius: realR), scale: 2)
+        for (nm, v) in [("minX", w.minX), ("minY", w.minY), ("maxX", w.maxX), ("maxY", w.maxY)]
+        where abs(v * 2 - (v * 2).rounded()) > 1e-6 {
+            offGrid.append("\(k).\(nm)=\(v)")
+        }
+    }
+    total += 1
+    let gridOK = offGrid.isEmpty
+    if gridOK { pass += 1 }
+    print("\(gridOK ? "✓" : "✗") 四角窗口的 16 条边全在物理像素上  →  "
+          + (gridOK ? "全部对齐" : offGrid.joined(separator: ", "))
+          + (gridOK ? "" : "   (期望 全部对齐)"))
 
     print("\n--- 镜像关系（画的是同一个形状，靠镜像摆到另外三个角）---")
     check("左上不镜像", "\(ScreenCornerKind.topLeft.mirrorsX)/\(ScreenCornerKind.topLeft.mirrorsY)", "false/false")
