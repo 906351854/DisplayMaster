@@ -155,6 +155,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
             mgr.startAutoBrightnessMonitor()
         }
+        // 屏幕圆角同理：设置是持久化的，启动就按设置铺一遍。
+        // 延后一拍是因为启动瞬间 `NSScreen.screens` 还没定型（尤其是刚唤起/刚接上外接屏），
+        // 太早铺会按错的尺寸算半径，然后要等下一次显示配置变化才纠正。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            ScreenCorners.shared.apply()
+        }
         // 菜单开着时滑块跟手：自动亮度每改一台屏就广播一次，这里就地刷 UI
         NotificationCenter.default.addObserver(
             self, selector: #selector(autoBrightnessApplied(_:)),
@@ -266,6 +272,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func screenConfigChanged(_ note: Notification) {
         DisplayManager.shared.screenConfigurationChanged()
+        // 屏的布局变了，圆角窗口的位置和半径都得跟着重算。
+        // `apply()` 自带「布局没变就直接返回」的去重，所以这里不用再判一次。
+        ScreenCorners.shared.apply()
     }
 
     /// 就地反馈亮度写入结果（不重建菜单也能看到）

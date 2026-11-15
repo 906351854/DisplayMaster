@@ -40,6 +40,8 @@ extension AppDelegate {
             menu.addItem(autoBrightnessItem(panelWidth: panelWidth))
             menu.addItem(brightnessKeysItem(panelWidth: panelWidth))
             addFunctionRowItemIfRelevant(menu, panelWidth: panelWidth)
+            menu.addItem(cornerItem(panelWidth: panelWidth))
+            if ScreenCorners.shared.isEnabled { menu.addItem(cornerSizeItem()) }
             menu.addItem(.separator())
             menu.addItem(refreshItem())
             addFooterItems(menu)
@@ -70,6 +72,8 @@ extension AppDelegate {
         menu.addItem(autoBrightnessItem(panelWidth: panelWidth))
         menu.addItem(brightnessKeysItem(panelWidth: panelWidth))
         addFunctionRowItemIfRelevant(menu, panelWidth: panelWidth)
+        menu.addItem(cornerItem(panelWidth: panelWidth))
+        if ScreenCorners.shared.isEnabled { menu.addItem(cornerSizeItem()) }
         menu.addItem(.separator())
         menu.addItem(refreshItem())
         addFooterItems(menu)
@@ -334,6 +338,53 @@ extension AppDelegate {
         mi.toolTip = "接管键盘上的亮度键（F1 变暗 / F2 变亮），按鼠标所在的那台显示器调。"
             + "需要辅助功能权限；不授权时 F1 / F2 保持系统原生行为。"
         return mi
+    }
+
+    /// 「屏幕圆角」。
+    ///
+    /// 纯观感功能：在每块屏的四个角盖一层黑色圆角，让外接屏看起来像 MacBook Pro 的
+    /// 圆角面板（见 `ScreenCorners`）。
+    ///
+    /// 它**不碰任何显示配置** —— 打开只是多了四块透明小窗口，关掉就是撤掉它们。
+    /// 所以既不需要权限，也不需要「生效前先问你」这类确认。
+    private func cornerItem(panelWidth: CGFloat) -> NSMenuItem {
+        let corners = ScreenCorners.shared
+        let on = corners.isEnabled
+        let row = ToggleRowView(frame: NSRect(x: 0, y: 0, width: panelWidth, height: 40))
+        row.configure(title: "屏幕圆角",
+                      subtitle: on
+                          ? "已打开 · " + corners.sizeLabel()
+                          : "给每块屏的四个角加圆角，像 MacBook Pro 的圆角面板",
+                      on: on, width: panelWidth)
+        let mi = NSMenuItem(title: "屏幕圆角",
+                            action: #selector(toggleScreenCorners(_:)), keyEquivalent: "")
+        mi.target = self
+        mi.state = on ? .on : .off
+        mi.view = row
+        mi.toolTip = "在每块屏幕的四个角盖一层黑色圆角。不影响显示配置，关掉即刻恢复。"
+        return mi
+    }
+
+    /// 「圆角大小」子菜单。**只在开关打开时出现** —— 关着的时候调它看不到任何变化，
+    /// 摆在那儿只会让人以为没生效。
+    ///
+    /// 用 `tag` 传档位下标（而不是 `representedObject` 塞 Double）：`tag` 是 Int，
+    /// 在菜单项这条路径上最不容易出类型转换的意外，且和 `ScreenCorners.presets` 一一对应。
+    private func cornerSizeItem() -> NSMenuItem {
+        let corners = ScreenCorners.shared
+        let item = NSMenuItem(title: "圆角大小", action: nil, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil)
+        let sub = NSMenu()
+        for (i, preset) in ScreenCorners.presets.enumerated() {
+            let mi = NSMenuItem(title: preset.title,
+                                action: #selector(setCornerScale(_:)), keyEquivalent: "")
+            mi.target = self
+            mi.tag = i
+            mi.state = abs(corners.scale - preset.scale) < 0.0005 ? .on : .off
+            sub.addItem(mi)
+        }
+        item.submenu = sub
+        return item
     }
 
     /// 「接管标准功能键 F1 / F2」——只在主开关打开时出现。

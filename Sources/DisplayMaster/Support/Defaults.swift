@@ -31,4 +31,9 @@ enum DefaultsKey {
     static let brightnessKeysFunctionRow = "brightnessKeysFunctionRow"
     /// 每台显示器记住的分辨率（EDID 三要素 -> 档位），重新上线时恢复
     static let rememberedModes = "rememberedModes"
+    /// 屏幕圆角：在每块屏的四个角盖一层黑色圆角（见 `ScreenCorners`）
+    static let screenCorners = "screenCorners"
+    /// 圆角半径占屏幕宽度的比例。存比例而不是点数，是为了让不同尺寸的屏观感一致 ——
+    /// 详细理由见 `ScreenCorners.defaultScale`。
+    static let screenCornerScale = "screenCornerScale"
 }

@@ -350,4 +350,26 @@ extension AppDelegate {
         guard let url = URL(string: AppInfo.repoURL) else { return }
         NSWorkspace.shared.open(url)
     }
+
+    /// 切换「屏幕圆角」。
+    ///
+    /// `apply()` 是幂等的：打开就铺、关掉就清。先收菜单再铺 —— 铺的时候要遍历屏幕
+    /// 建窗口，菜单挂在屏幕中间会跟着闪一下。
+    @objc func toggleScreenCorners(_ sender: NSMenuItem) {
+        let corners = ScreenCorners.shared
+        corners.isEnabled.toggle()
+        sender.menu?.cancelTracking()
+        corners.apply()
+    }
+
+    /// 选「圆角大小」。`tag` 是 `ScreenCorners.presets` 的下标。
+    ///
+    /// 改完立刻重铺，这样用户关掉菜单就能看见新半径 —— 而不是要等下次插拔显示器。
+    @objc func setCornerScale(_ sender: NSMenuItem) {
+        let i = sender.tag
+        guard i >= 0, i < ScreenCorners.presets.count else { return }
+        ScreenCorners.shared.scale = ScreenCorners.presets[i].scale
+        sender.menu?.cancelTracking()
+        ScreenCorners.shared.apply()
+    }
 }

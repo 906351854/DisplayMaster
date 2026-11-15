@@ -30,4 +30,7 @@ func runDiagnosticCommandIfNeeded() {
     if args.contains("--hotkey-status") { runHotKeyStatus() }
     if args.contains("--brightness-scenarios") { runBrightnessScenarios() }
     if args.contains("--shot-osd") { runShotOSD() }
+    if args.contains("--corners") { runCorners() }
+    if args.contains("--corner-scenarios") { runCornerScenarios() }
+    if args.contains("--corner-test") { runCornerTest() }
 }
