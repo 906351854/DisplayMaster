@@ -36,4 +36,7 @@ enum DefaultsKey {
     /// 圆角半径占屏幕宽度的比例。存比例而不是点数，是为了让不同尺寸的屏观感一致 ——
     /// 详细理由见 `ScreenCorners.defaultScale`。
     static let screenCornerScale = "screenCornerScale"
+    /// 圆角曲线的形状（`CornerShape` 的 `rawValue`）。存字符串而不是索引：
+    /// 以后往枚举**中间**插一档时，索引会让老用户的设置悄悄跳到另一档。
+    static let screenCornerShape = "screenCornerShape"
 }

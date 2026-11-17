@@ -24,13 +24,18 @@ enum ScreenCornerKind: CaseIterable {
 /// 每块只跟自己的角有关，换分辨率只需重摆位置。
 ///
 /// ⚠️ 绘制坐标系：NSView 默认原点在**左下**、y 向上。所以「左上角」这块窗里，
-/// 那个「内侧角」（挨着屏幕中心的那一头）在 `(r, 0)`，圆弧圆心就落在这里。
+/// 那个「内侧角」（挨着屏幕中心的那一头）在 `(r, 0)`，圆角曲线就贴在那个角上。
 /// 其余三个角统一按左上角的形状画，再靠镜像变换摆过去。
 final class CornerMaskView: NSView {
     let kind: ScreenCornerKind
 
-    init(frame: NSRect, kind: ScreenCornerKind) {
+    /// 曲线形状。**随窗口一起固化**，不在 `draw` 里去读单例设置 ——
+    /// 否则改了设置却忘了重建窗口时，画面会「不变」，排查时看不出问题出在哪。
+    let shape: CornerShape
+
+    init(frame: NSRect, kind: ScreenCornerKind, shape: CornerShape) {
         self.kind = kind
+        self.shape = shape
         super.init(frame: frame)
     }
 
@@ -48,19 +53,25 @@ final class CornerMaskView: NSView {
         // 角尖处还多一个小白点（2026-11-15 用户实拍反馈）。
         // 从 bounds 反推，路径与窗口边界永远严丝合缝：窗口贴到哪，黑就盖到哪。
         let r = min(bounds.width, bounds.height)
+        guard r > 0 else { return }
         ctx.saveGState()
         ctx.translateBy(x: kind.mirrorsX ? bounds.width : 0,
                         y: kind.mirrorsY ? bounds.height : 0)
         ctx.scaleBy(x: kind.mirrorsX ? -1 : 1, y: kind.mirrorsY ? -1 : 1)
 
-        // 方块 (0,0)-(r,r) 减去以 (r,0) 为心、半径 r 的四分之一圆盘，
-        // 剩下的就是「圆角外侧」那块该涂黑的地方。
+        // 方块 (0,0)-(r,r) 减去曲线外侧那部分，剩下的就是「圆角外侧」该涂黑的地方。
+        //
+        // 曲线按 (r,r) → (0,0) 的方向接上去，和 1.7.1 用 `addArc` 时的走向一致；
+        // 换成折线是因为超椭圆没有初等参数形式，`addArc` 只能画圆。
+        var pts = ScreenCorners.curvePoints(radius: r, exponent: shape.exponent)
+        guard !pts.isEmpty else { ctx.restoreGState(); return }
+        pts.reverse()
+
         let path = CGMutablePath()
         path.move(to: CGPoint(x: 0, y: 0))
         path.addLine(to: CGPoint(x: 0, y: r))
-        path.addLine(to: CGPoint(x: r, y: r))
-        path.addArc(center: CGPoint(x: r, y: 0), radius: r,
-                    startAngle: .pi / 2, endAngle: .pi, clockwise: false)
+        path.addLine(to: pts[0])
+        for p in pts.dropFirst() { path.addLine(to: p) }
         path.closeSubpath()
 
         ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
@@ -68,6 +79,69 @@ final class CornerMaskView: NSView {
         ctx.fillPath()
         ctx.restoreGState()
     }
+}
+
+/// 圆角曲线的形状 —— 决定「曲线与直边接上那一下」顺不顺。
+///
+/// **圆弧（`n = 2`）在切点处曲率从 0 突跳到 `1/r`。** 几何上只要求 C1 连续，
+/// 而眼睛对这个突跳相当敏感：曲线贴着直边走到某一点，转向速率突然从 0 变成
+/// 「每秒转 1/r 弧度」—— 看起来就是接合处有一道看不见的折（2026-11-17 用户
+/// 反馈「圆角和直边的交合处有点生硬」，指的就是它）。
+///
+/// **超椭圆（`n > 2`）** 取 `|x - r|^n + |y|^n = r^n`，曲率在两端**趋近 0**，
+/// 与直边 C2 连续，转向速率是渐变的。iOS 图标与灵动岛用的就是这一类
+/// （设计师口中的 continuous corner / squircle）。
+///
+/// 代价是**峰值曲率变大** —— 曲线在 45° 处收得更紧。实测（`r` 归一化）：
+///
+/// | `n` | 切点曲率 | 峰值曲率 | 45° 处离角点 | 观感 |
+/// |---|---|---|---|---|
+/// | 2.0 | 1.00/r | 1.00/r | 0.414r | 圆，切点有折 |
+/// | 3.0 | ≈0（0.002/r） | 1.78/r | 0.292r | 折没了，仍像圆角 |
+/// | 4.5 | 0 | 2.89/r | 0.202r | 饱满，苹果图标那一路 |
+///
+/// ⚠️ 所以**不是越大越好**：`n` 过了 4 之后，长边上会有一段明显变平、到 45°
+/// 再急转；半径调得小的时候会读成「切了个斜角」而不是圆角。
+enum CornerShape: String, CaseIterable {
+    /// 圆弧（`n = 2`）。1.7.0 / 1.7.1 的形状，留作对照。
+    case arc
+    /// 曲率在切点归零、形状变化最小的一档 —— 只把「折」抹掉，不改圆角的性格。
+    case smooth
+    /// 连续曲率、更饱满的角（苹果图标 / 灵动岛那一路）。
+    case squircle
+
+    /// 超椭圆指数。`2.0` 精确退化成圆，见 `ScreenCorners.curvePoints`。
+    var exponent: Double {
+        switch self {
+        case .arc:      return 2.0
+        case .smooth:   return 3.0
+        case .squircle: return 4.5
+        }
+    }
+
+    /// 菜单里的名字。括号里那句是给「不知道 squircle 是什么」的人看的 ——
+    /// 他们更认「灵动岛」这个词。
+    var title: String {
+        switch self {
+        case .arc:      return "圆弧（经典，交合处有折）"
+        case .smooth:   return "平滑（折角消失）"
+        case .squircle: return "连续曲率（灵动岛）"
+        }
+    }
+
+    /// 菜单副标题 / 诊断用的短名。
+    var shortTitle: String {
+        switch self {
+        case .arc:      return "圆弧"
+        case .smooth:   return "平滑"
+        case .squircle: return "连续曲率"
+        }
+    }
+
+    /// 没设过时用哪一档。选 `smooth` 而不是 `squircle`：
+    /// 用户报的是「交合处生硬」，`smooth` 精确解决这一件事，且几乎不改变
+    /// 圆角本身的形状；`squircle` 是一次更大的风格改动，该由用户自己在菜单里选。
+    static let defaultShape: CornerShape = .smooth
 }
 
 /// 给每块在线屏幕的四个角盖上一层黑色圆角。
@@ -114,11 +188,30 @@ final class ScreenCorners {
     /// 所以 0 必须当成「没设过」退回默认值 —— 否则用户升级上来会看到**一点圆角都没有**，
     /// 而菜单里开关明明是开的。
     var scale: Double {
-        get {
-            let v = Self.prefs.double(forKey: DefaultsKey.screenCornerScale)
-            return v > 0 ? v : Self.defaultScale
-        }
+        get { Self.scale(fromRaw: Self.prefs.double(forKey: DefaultsKey.screenCornerScale)) }
         set { Self.prefs.set(newValue, forKey: DefaultsKey.screenCornerScale) }
+    }
+
+    /// 把存下来的比例解析成可用值。抽成纯函数有两个好处：用例可以直接钉住
+    /// 「0 / 负数当没设过」，而不必**真的往用户设置里写一个 0**（写坏了要等下次
+    /// 启动才发现，且从外面完全看不出是谁写的）。
+    static func scale(fromRaw v: Double) -> Double {
+        v > 0 ? v : defaultScale
+    }
+
+    /// 曲线形状（持久化）。键没写过时 `string(forKey:)` 返回 nil → 退回默认值，
+    /// 和 `scale` 那个「0 当没设过」是同一类问题、同一种处理。
+    var shape: CornerShape {
+        get { Self.shape(fromRaw: Self.prefs.string(forKey: DefaultsKey.screenCornerShape)) }
+        set { Self.prefs.set(newValue.rawValue, forKey: DefaultsKey.screenCornerShape) }
+    }
+
+    /// 把存下来的字符串解析回形状。抽成纯函数是为了能被用例直接钉住 ——
+    /// 「键没写过 / 存进了一个当前版本不认识的形状」都会走到这里，
+    /// 而这两种情况一旦返回错东西，用户看到的是「开关开着但形状设置一片空白」。
+    static func shape(fromRaw raw: String?) -> CornerShape {
+        guard let raw, let s = CornerShape(rawValue: raw) else { return .defaultShape }
+        return s
     }
 
     /// 菜单里的三个档位。菜单构建和菜单动作共用这一份，避免两边各写一套数值。
@@ -140,11 +233,20 @@ final class ScreenCorners {
     // MARK: - 状态
 
     private var windows: [NSWindow] = []
-    /// 上一次铺开时的「屏幕布局 + 半径」快照。
+    /// 上一次铺开时的「屏幕布局 + 半径 + 形状」快照。
     ///
     /// 用途是**幂等**：`didChangeScreenParameters` 在插拔、唤醒、改分辨率时都会响，
     /// 而同一次唤醒往往连响好几次。每次都拆了重建会闪，所以布局没变就直接返回。
+    ///
+    /// ⚠️ 形状必须算进签名。漏了它的话，菜单里换形状后 `apply()` 会认为
+    /// 「什么都没变」而直接返回 —— 表现为**点了没反应**，且日志里一片安静。
     private var lastSignature = ""
+
+    /// 诊断用：真正重建过几次窗口。
+    ///
+    /// 单独记一个计数是为了让「换设置 → 有没有真的重建」这件事可断，
+    /// 而不是只看窗口数（重建前后都是 `屏数 × 4`，看不出发生过什么）。
+    private(set) var buildGeneration = 0
 
     private init() {}
 
@@ -161,17 +263,19 @@ final class ScreenCorners {
         }
         let screens = NSScreen.screens
         let sig = signature(screens)
-        // 布局和半径都没变就已经铺好了 —— 直接返回，别拆了重建（会闪）
+        // 布局、半径、形状都没变就已经铺好了 —— 直接返回，别拆了重建（会闪）
         if sig == lastSignature, !windows.isEmpty { return }
 
         teardown()
+        let shape = self.shape
         for screen in screens {
             let r = radius(for: screen)
             for kind in ScreenCornerKind.allCases {
-                windows.append(makeWindow(kind: kind, in: screen, radius: r))
+                windows.append(makeWindow(kind: kind, in: screen, radius: r, shape: shape))
             }
         }
         lastSignature = sig
+        buildGeneration += 1
     }
 
     /// 拆掉全部圆角窗口。
@@ -200,7 +304,8 @@ final class ScreenCorners {
             "\(s.localizedName) \(String(format: "%.0f", radius(for: s)))pt"
         }.joined(separator: " / ")
         let live = windows.isEmpty ? "" : "（本进程已铺 \(windows.count) 块窗）"
-        return "已打开 · " + (detail.isEmpty ? "当前没有屏幕" : detail) + live
+        return "已打开 · " + (detail.isEmpty ? "当前没有屏幕" : detail)
+            + " · " + shape.shortTitle + live
     }
 
     // MARK: - 几何
@@ -253,6 +358,37 @@ final class ScreenCorners {
         return NSRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
     }
 
+    /// 四分之一圆角曲线的采样点，从 `(0, 0)` 走到 `(r, r)`。
+    ///
+    /// 曲线是超椭圆 `|x - r|^n + |y|^n = r^n` 在 `[0, r]²` 里的那一段，解出
+    /// `x(y) = r - (r^n - y^n)^(1/n)`：
+    ///
+    ///   · `n = 2` 逐点等于以 `(r, 0)` 为心、半径 `r` 的四分之一圆 ——
+    ///     也就是 1.7.0 / 1.7.1 的形状（用同一份用例钉住，换实现不改观感）；
+    ///   · `n > 2` 时两端曲率趋近 0，与直边 C2 连续 —— 切点处不再有折。
+    ///
+    /// 用折线而不是 `addArc`：`addArc` 只能画圆，超椭圆没有初等参数形式。
+    /// 采样密度按「弦高误差 ≪ 1 个像素」取：96 段时最大弦高约
+    /// `r·(θ/2)²/2`，`r` 取到上限 120pt @2x 也只有约 0.02px，
+    /// 比抗锯齿本身的量级还小一个数量级。
+    ///
+    /// ⚠️ 端点由公式自然得出（`y=0` 时 `x=0`，`y=r` 时 `x=r`），没有额外夹；
+    /// 浮点上 `(r^n)^(1/n)` 可能差最后一个 ulp，但那是皮米级，落在像素里看不出来。
+    /// 用例里因此用容差比较，不要求逐位相等。
+    static func curvePoints(radius r: CGFloat, exponent n: Double,
+                            segments: Int = 96) -> [CGPoint] {
+        guard r > 0, n > 0, segments > 1 else { return [] }
+        let rn = pow(Double(r), n)
+        var pts: [CGPoint] = []
+        pts.reserveCapacity(segments + 1)
+        for i in 0...segments {
+            let y = Double(r) * Double(i) / Double(segments)
+            let inner = max(rn - pow(y, n), 0)
+            pts.append(CGPoint(x: r - CGFloat(pow(inner, 1.0 / n)), y: CGFloat(y)))
+        }
+        return pts
+    }
+
     /// 某个角的小窗在全局屏幕坐标系里的位置。
     ///
     /// 全局坐标原点在**主屏左下**、y 向上，所以「顶」对应 `frame.maxY`。
@@ -270,13 +406,13 @@ final class ScreenCorners {
         let parts = screens.map { s -> String in
             "\(s.frame.minX),\(s.frame.minY),\(s.frame.width),\(s.frame.height)@\(radius(for: s))"
         }
-        return parts.joined(separator: "|")
+        return shape.rawValue + "#" + parts.joined(separator: "|")
     }
 
     // MARK: - 建窗
 
-    private func makeWindow(kind: ScreenCornerKind,
-                            in screen: NSScreen, radius r: CGFloat) -> NSWindow {
+    private func makeWindow(kind: ScreenCornerKind, in screen: NSScreen,
+                            radius r: CGFloat, shape: CornerShape) -> NSWindow {
         let rect = Self.outwardAligned(Self.rect(for: kind, in: screen.frame, radius: r),
                                        scale: screen.backingScaleFactor)
         let w = NSWindow(contentRect: rect, styleMask: .borderless,
@@ -304,7 +440,7 @@ final class ScreenCorners {
                                 .ignoresCycle, .fullScreenAuxiliary]
 
         w.contentView = CornerMaskView(frame: NSRect(origin: .zero, size: rect.size),
-                                       kind: kind)
+                                       kind: kind, shape: shape)
         w.orderFrontRegardless()
         return w
     }

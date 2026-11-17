@@ -41,7 +41,10 @@ extension AppDelegate {
             menu.addItem(brightnessKeysItem(panelWidth: panelWidth))
             addFunctionRowItemIfRelevant(menu, panelWidth: panelWidth)
             menu.addItem(cornerItem(panelWidth: panelWidth))
-            if ScreenCorners.shared.isEnabled { menu.addItem(cornerSizeItem()) }
+            if ScreenCorners.shared.isEnabled {
+                menu.addItem(cornerSizeItem())
+                menu.addItem(cornerShapeItem())
+            }
             menu.addItem(.separator())
             menu.addItem(refreshItem())
             addFooterItems(menu)
@@ -73,7 +76,10 @@ extension AppDelegate {
         menu.addItem(brightnessKeysItem(panelWidth: panelWidth))
         addFunctionRowItemIfRelevant(menu, panelWidth: panelWidth)
         menu.addItem(cornerItem(panelWidth: panelWidth))
-        if ScreenCorners.shared.isEnabled { menu.addItem(cornerSizeItem()) }
+        if ScreenCorners.shared.isEnabled {
+            menu.addItem(cornerSizeItem())
+            menu.addItem(cornerShapeItem())
+        }
         menu.addItem(.separator())
         menu.addItem(refreshItem())
         addFooterItems(menu)
@@ -381,6 +387,29 @@ extension AppDelegate {
             mi.target = self
             mi.tag = i
             mi.state = abs(corners.scale - preset.scale) < 0.0005 ? .on : .off
+            sub.addItem(mi)
+        }
+        item.submenu = sub
+        return item
+    }
+
+    /// 「圆角形状」子菜单。结构同「圆角大小」，只在开关打开时出现。
+    ///
+    /// 选项存在的理由：**「生硬」到什么程度是可感的个人判断**，不是能靠公式定下来的。
+    /// 有人要「折角消失就好」，有人要「整颗角都像苹果图标」—— 与其替用户拍一个，
+    /// 不如三档摆出来让他当场切（切换立刻重铺，不用重启）。
+    private func cornerShapeItem() -> NSMenuItem {
+        let corners = ScreenCorners.shared
+        let item = NSMenuItem(title: "圆角形状", action: nil, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: "point.topleft.down.to.point.bottomright.curvepath",
+                             accessibilityDescription: nil)
+        let sub = NSMenu()
+        for (i, shape) in CornerShape.allCases.enumerated() {
+            let mi = NSMenuItem(title: shape.title,
+                                action: #selector(setCornerShape(_:)), keyEquivalent: "")
+            mi.target = self
+            mi.tag = i
+            mi.state = corners.shape == shape ? .on : .off
             sub.addItem(mi)
         }
         item.submenu = sub

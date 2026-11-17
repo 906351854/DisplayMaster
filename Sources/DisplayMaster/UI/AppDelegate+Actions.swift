@@ -372,4 +372,17 @@ extension AppDelegate {
         sender.menu?.cancelTracking()
         ScreenCorners.shared.apply()
     }
+
+    /// 选「圆角形状」。`tag` 是 `CornerShape.allCases` 的下标。
+    ///
+    /// ⚠️ 换形状必须**重建窗口**（画法变了），不能只改设置 ——
+    /// `apply()` 里形状也算进签名，所以这里直接调它就会重建。
+    @objc func setCornerShape(_ sender: NSMenuItem) {
+        let all = CornerShape.allCases
+        let i = sender.tag
+        guard i >= 0, i < all.count else { return }
+        ScreenCorners.shared.shape = all[i]
+        sender.menu?.cancelTracking()
+        ScreenCorners.shared.apply()
+    }
 }

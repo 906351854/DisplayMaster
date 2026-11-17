@@ -33,4 +33,5 @@ func runDiagnosticCommandIfNeeded() {
     if args.contains("--corners") { runCorners() }
     if args.contains("--corner-scenarios") { runCornerScenarios() }
     if args.contains("--corner-test") { runCornerTest() }
+    if args.contains("--corner-render") { runCornerRender() }
 }

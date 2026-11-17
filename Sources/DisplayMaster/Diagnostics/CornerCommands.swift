@@ -29,11 +29,17 @@ func runCorners() {
                      "large": ScreenCorners.scaleLarge]
         if let v = table[name] { corners.scale = v; changed = true }
     }
+    for a in args where a.hasPrefix("--shape=") {
+        let name = String(a.dropFirst("--shape=".count))
+        if let s = CornerShape(rawValue: name) { corners.shape = s; changed = true }
+    }
 
     print("=== 屏幕圆角 · 状态 ===")
     print("开关         : " + (corners.isEnabled ? "已打开" : "已关闭"))
     print("档位         : " + corners.sizeLabel()
           + String(format: "（半径 = 屏宽 × %.2f%%）", corners.scale * 100))
+    print("形状         : " + corners.shape.title
+          + String(format: "（超椭圆指数 n = %.1f，圆弧为 2.0）", corners.shape.exponent))
     print("当前实际     : " + corners.describe())
     print("")
     print("每块屏会用的半径：")
@@ -155,6 +161,97 @@ func runCornerScenarios() {
           + (gridOK ? "全部对齐" : offGrid.joined(separator: ", "))
           + (gridOK ? "" : "   (期望 全部对齐)"))
 
+    print("\n--- 曲线形状：切点处有没有「折」 ---")
+    // 「生硬」不是主观形容词，它有数学定义：圆弧在切点处曲率从 0 **突跳**到 1/r，
+    // 只是 C1 连续；超椭圆让它趋近 0 才是 C2。这组数用解析式算，与采样密度无关。
+    func checkKappa(_ name: String, n: Double, want: CGFloat, tol: CGFloat) {
+        total += 1
+        let got = curveKappa(r: 39, n: n, y: 39 * 0.001) * 39   // 归一化成 κ·r
+        let ok = abs(got - want) <= tol
+        if ok { pass += 1 }
+        print("\(ok ? "✓" : "✗") \(name)  →  κ·r = " + String(format: "%.4f", got)
+              + (ok ? "" : "   (期望 " + String(format: "%.4f", want) + " ±\(tol))"))
+    }
+    func checkPeak(_ name: String, n: Double, want: CGFloat) {
+        total += 1
+        let got = curvePeakKappa(r: 39, n: n) * 39
+        let ok = abs(got - want) < 0.01
+        if ok { pass += 1 }
+        print("\(ok ? "✓" : "✗") \(name)  →  κ·r = " + String(format: "%.4f", got)
+              + (ok ? "" : "   (期望 " + String(format: "%.4f", want) + ")"))
+    }
+
+    checkKappa("圆弧 n=2.0 切点曲率 = 1/r（突跳，所以有折）", n: 2.0, want: 1.0, tol: 0.01)
+    checkKappa("平滑 n=3.0 切点曲率 → 0（折消失）", n: 3.0, want: 0.0, tol: 0.01)
+    checkKappa("连续曲率 n=4.5 切点曲率 → 0", n: 4.5, want: 0.0, tol: 0.01)
+    checkPeak("圆弧 峰值曲率 = 1.00/r（整条弧曲率恒定）", n: 2.0, want: 1.000)
+    checkPeak("平滑 峰值曲率 = 1.78/r（45° 处比圆更紧，但不夸张）", n: 3.0, want: 1.782)
+    checkPeak("连续曲率 峰值曲率 = 2.89/r", n: 4.5, want: 2.887)
+
+    // 换实现不能改观感：n=2 必须**逐点**等于 1.7.1 那条 `addArc` 圆弧，
+    // 否则「选圆弧做对照」这件事本身就不成立。
+    total += 1
+    var maxDev: CGFloat = 0
+    for p in ScreenCorners.curvePoints(radius: 39, exponent: 2.0) {
+        let want = 39 - (39 * 39 - p.y * p.y).squareRoot()
+        maxDev = max(maxDev, abs(p.x - want))
+    }
+    let arcSame = maxDev < 1e-9
+    if arcSame { pass += 1 }
+    print("\(arcSame ? "✓" : "✗") n=2 逐点等于圆弧（换实现不改观感）  →  "
+          + "最大偏差 " + String(format: "%.1e", maxDev) + "pt"
+          + (arcSame ? "" : "   (期望 < 1e-9)"))
+
+    // 端点、单调、不越界、满足曲线方程 —— 四条一起过一遍，任何一条坏掉
+    // 都表现为「角上有缝」或「角被啃掉一块」，而肉眼极难判断是哪一条。
+    total += 1
+    var curveBad: [String] = []
+    for shape in CornerShape.allCases {
+        let pts = ScreenCorners.curvePoints(radius: 39, exponent: shape.exponent)
+        guard let first = pts.first, let last = pts.last else {
+            curveBad.append("\(shape.rawValue):空"); continue
+        }
+        if abs(first.x) > 1e-9 || abs(first.y) > 1e-9 { curveBad.append("\(shape.rawValue):起点") }
+        if abs(last.x - 39) > 1e-9 || abs(last.y - 39) > 1e-9 { curveBad.append("\(shape.rawValue):终点") }
+        var prevX: CGFloat = -1
+        let rn = pow(39.0, shape.exponent)
+        for p in pts {
+            if p.x < -1e-9 || p.x > 39 + 1e-9 || p.y < -1e-9 || p.y > 39 + 1e-9 {
+                curveBad.append("\(shape.rawValue):越界"); break
+            }
+            if p.x < prevX - 1e-12 { curveBad.append("\(shape.rawValue):非单调"); break }
+            prevX = p.x
+            let lhs = pow(abs(Double(p.x) - 39), shape.exponent) + pow(Double(p.y), shape.exponent)
+            if abs(lhs - rn) > 1e-6 { curveBad.append("\(shape.rawValue):不满足方程"); break }
+        }
+    }
+    let curveOK = curveBad.isEmpty
+    if curveOK { pass += 1 }
+    print("\(curveOK ? "✓" : "✗") 三种形状：端点精确 + x 单调 + 不越界 + 满足曲线方程  →  "
+          + (curveOK ? "全部通过" : curveBad.joined(separator: ", "))
+          + (curveOK ? "" : "   (期望 全部通过)"))
+
+    // 「更平滑」的代价是角更饱满（45° 处离角点更近）。这组数决定观感，
+    // 调指数时最先要看的也是它。
+    total += 1
+    var depthParts: [String] = []
+    var depths: [CGFloat] = []
+    for shape in CornerShape.allCases {
+        let pts = ScreenCorners.curvePoints(radius: 39, exponent: shape.exponent, segments: 512)
+        let d = pts.map { p -> CGFloat in
+            let dx = p.x, dy = 39 - p.y
+            return (dx * dx + dy * dy).squareRoot()   // 到角点 (0, r) 的距离
+        }.min() ?? 0
+        depths.append(d)
+        depthParts.append(shape.shortTitle + " " + String(format: "%.3f", d / 39) + "r")
+    }
+    let depthOK = abs(depths[0] / 39 - 0.4142) < 0.005
+        && depths[0] > depths[1] && depths[1] > depths[2] && depths[2] > 0.2
+    if depthOK { pass += 1 }
+    print("\(depthOK ? "✓" : "✗") 45° 处离角点距离逐档变小（越平滑越饱满）  →  "
+          + depthParts.joined(separator: " / ")
+          + (depthOK ? "" : "   (期望 0.414r > 0.292r > 0.202r)"))
+
     print("\n--- 镜像关系（画的是同一个形状，靠镜像摆到另外三个角）---")
     check("左上不镜像", "\(ScreenCornerKind.topLeft.mirrorsX)/\(ScreenCornerKind.topLeft.mirrorsY)", "false/false")
     check("右上只镜像 x", "\(ScreenCornerKind.topRight.mirrorsX)/\(ScreenCornerKind.topRight.mirrorsY)", "true/false")
@@ -168,6 +265,31 @@ func runCornerScenarios() {
 
 private func fmtRect(_ r: NSRect) -> String {
     String(format: "(%.1f, %.1f, %.1f, %.1f)", r.minX, r.minY, r.width, r.height)
+}
+
+/// 曲线 `x(y) = r - (r^n - y^n)^(1/n)` 在参数 `y` 处的曲率。
+///
+/// 直接对解析式做中心差分，不经过采样点 —— 采样密度会改变数值曲率，
+/// 而这里要断的是「形状本身有没有折」，必须与 96 段这个实现细节解耦。
+private func curveKappa(r: CGFloat, n: Double, y: CGFloat) -> CGFloat {
+    let rD = Double(r), yD = Double(y)
+    let rn = pow(rD, n)
+    func x(_ t: Double) -> Double { rD - pow(max(rn - pow(t, n), 0), 1.0 / n) }
+
+    let h = rD * 1e-5
+    let lo = max(0, yD - h), hi = min(rD, yD + h)
+    let d1 = (x(hi) - x(lo)) / (hi - lo)
+    let d2 = (x(hi) - 2 * x(yD) + x(lo)) / (h * h)
+    return CGFloat(abs(d2) / pow(1 + d1 * d1, 1.5))
+}
+
+/// 曲线上最大的曲率。峰值出现在 45° 附近，用扫描代替解析求极值 —— 更直白，也不会错。
+private func curvePeakKappa(r: CGFloat, n: Double, samples: Int = 2000) -> CGFloat {
+    var peak: CGFloat = 0
+    for i in 1..<samples {
+        peak = max(peak, curveKappa(r: r, n: n, y: r * CGFloat(i) / CGFloat(samples)))
+    }
+    return peak
 }
 
 /// 端到端自测：`--corner-test`
@@ -185,6 +307,7 @@ func runCornerTest() {
     let corners = ScreenCorners.shared
     let savedEnabled = corners.isEnabled
     let savedScale = corners.scale
+    let savedShape = corners.shape
 
     print("=== 屏幕圆角 · 端到端自测 ===")
     var pass = 0
@@ -204,11 +327,33 @@ func runCornerTest() {
     check("「圆角大小」选择器已接上",
           got: delegate.responds(to: #selector(AppDelegate.setCornerScale(_:))) ? "是" : "否",
           want: "是")
+    check("「圆角形状」选择器已接上",
+          got: delegate.responds(to: #selector(AppDelegate.setCornerShape(_:))) ? "是" : "否",
+          want: "是")
 
-    // 2. 升级兼容：键没写过（= 0）要退回默认档
-    corners.scale = 0
-    check("比例存成 0 时退回默认档（老用户升级上来不会「一点圆角都没有」）",
-          got: abs(corners.scale - ScreenCorners.defaultScale) < 1e-9 ? "是" : "否",
+    // 形状键没写过时要退回默认档 —— 和「比例存成 0」是同一类静默失败：
+    // 读不出来又不给默认值，用户会看到「开关开着，但形状设置项全是空白」。
+    check("形状键没写过 → 退回默认档",
+          got: ScreenCorners.shape(fromRaw: nil) == CornerShape.defaultShape ? "是" : "否",
+          want: "是")
+    check("形状键是脏值（旧版本留下的未知名字）→ 退回默认档",
+          got: ScreenCorners.shape(fromRaw: "no-such-shape") == CornerShape.defaultShape ? "是" : "否",
+          want: "是")
+    check("形状键存了合法值 → 原样读回",
+          got: ScreenCorners.shape(fromRaw: CornerShape.squircle.rawValue) == .squircle ? "是" : "否",
+          want: "是")
+
+    // 2. 升级兼容：键没写过（= 0）要退回默认档。
+    //    只算不写 —— 往用户设置里塞一个 0 再改回来，中途崩了就等于把设置清了。
+    check("比例存成 0 → 退回默认档（老用户升级上来不会「一点圆角都没有」）",
+          got: abs(ScreenCorners.scale(fromRaw: 0) - ScreenCorners.defaultScale) < 1e-9 ? "是" : "否",
+          want: "是")
+    check("比例存成负数 → 同样退回默认档",
+          got: abs(ScreenCorners.scale(fromRaw: -3) - ScreenCorners.defaultScale) < 1e-9 ? "是" : "否",
+          want: "是")
+    check("比例是合法值 → 原样读回",
+          got: abs(ScreenCorners.scale(fromRaw: ScreenCorners.scaleSmall)
+                   - ScreenCorners.scaleSmall) < 1e-12 ? "是" : "否",
           want: "是")
 
     // 3. 打开 → 每块屏 4 块窗，且位置与几何函数一致
@@ -244,7 +389,19 @@ func runCornerTest() {
     let largeR = corners.liveWindowFrames.first?.width ?? 0
     check("换「大」档后窗口变宽", got: largeR > smallR ? "是" : "否", want: "是")
 
-    // 5. 关掉 → 清空
+    // 5. 换形状 → **必须重建窗口**（画法变了）。
+    // 这条盯的是「形状忘了算进签名」：那时 apply() 会认为什么都没变而直接返回，
+    // 用户点了菜单没反应，而窗口数、位置全都正常 —— 最难看出来的那类 bug。
+    let genBefore = corners.buildGeneration
+    corners.shape = .arc
+    corners.apply()
+    check("换形状后真的重建了窗口", got: "\(corners.buildGeneration - genBefore)", want: "1")
+    let genAfterOnce = corners.buildGeneration
+    corners.apply()
+    check("同一形状再 apply 不重建（幂等，避免闪）",
+          got: "\(corners.buildGeneration - genAfterOnce)", want: "0")
+
+    // 6. 关掉 → 清空
     corners.isEnabled = false
     corners.apply()
     check("关闭后窗口数归零", got: "\(corners.liveWindowCount)", want: "0")
@@ -252,8 +409,10 @@ func runCornerTest() {
     // 还原用户原来的设置
     corners.isEnabled = savedEnabled
     corners.scale = savedScale
+    corners.shape = savedShape
     corners.apply()
-    print("\n（已还原原设置：开关=\(savedEnabled ? "开" : "关")，档位=\(corners.sizeLabel())）")
+    print("\n（已还原原设置：开关=\(savedEnabled ? "开" : "关")"
+          + "，档位=\(corners.sizeLabel())，形状=\(corners.shape.shortTitle)）")
 
     print("通过 \(pass)/\(total)")
     if pass != total { exit(1) }
