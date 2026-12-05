@@ -1,10 +1,10 @@
 /* ==========================================================================
-   Display Master — 首页动态流光背景
+   Display Master — 全站动态弥散光背景
    --------------------------------------------------------------------------
    一块铺满视口的 WebGL 画布，跑一个自定义片元着色器：
-     多层 value noise 做域扭曲（domain warping），把几条横向光带揉成流体形态，
-     颜色取应用图标的霓虹渐变 —— 青 #22d3ee → 紫 #a855f7 → 粉 #e879f9，
-     和页面上「下载最新版」按钮用的是同一组色。
+     多层 value noise 做域扭曲（domain warping），把几条横向光带揉成流体形态。
+     颜色取顶部品牌大字那条六色带 —— 青 → 靛 → 紫 → 品红 → 玫红 → 琥珀，
+     和大字、主按钮、图标光环是同一组色。
 
    交互：鼠标移动会推开/吸引流体，光标附近额外加一层辉光，全部带缓动跟随。
 
@@ -44,6 +44,7 @@
     'uniform vec2  uMouse;    // 光标位置，0..1（左上为原点，已转成 y 向上）',
     'uniform float uTheme;    // 1 = 深色，0 = 浅色',
     'uniform float uMotion;   // 1 = 动画，0 = 静态帧',
+    'uniform float uGain;     // 整屏强度系数：首页 1，文档页 0.55（长文阅读要更收敛）',
     '',
     /* 整条时间轴的缩放 —— 调「背景流得快慢」只该动这一个数。
        它是全局的：域扭曲、两组 fbm、色相摆动都乘同一份时间，所以流速是整体变，
@@ -89,6 +90,26 @@
     '  return core + 0.14 * halo;',
     '}',
     '',
+    /* ---- 六色带：和大字同序 ---- */
+    '  vec3 cCyan    = vec3(0.133, 0.827, 0.933);  // #22d3ee',
+    '  vec3 cIndigo  = vec3(0.506, 0.549, 0.973);  // #818cf8',
+    '  vec3 cViolet  = vec3(0.659, 0.333, 0.969);  // #a855f7',
+    '  vec3 cFuchsia = vec3(0.910, 0.475, 0.976);  // #e879f9',
+    '  vec3 cRose    = vec3(0.984, 0.443, 0.522);  // #fb7185',
+    '  vec3 cAmber   = vec3(0.984, 0.749, 0.141);  // #fbbf24',
+    '',
+    /* 把 0..1 映射到六色带上。相邻两段的 smoothstep 区间有重叠，接缝处是混色而不是硬切。 */
+    '  vec3 ramp6(float t) {',
+    '    t = clamp(t, 0.0, 1.0);',
+    '    vec3 c = cCyan;',
+    '    c = mix(c, cIndigo,  smoothstep(0.00, 0.22, t));',
+    '    c = mix(c, cViolet,  smoothstep(0.18, 0.42, t));',
+    '    c = mix(c, cFuchsia, smoothstep(0.38, 0.62, t));',
+    '    c = mix(c, cRose,    smoothstep(0.58, 0.80, t));',
+    '    c = mix(c, cAmber,   smoothstep(0.76, 1.00, t));',
+    '    return c;',
+    '  }',
+    '',
     'void main() {',
     '  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;   // y 方向归一，横竖屏都不变形',
     '  float aspect = uRes.x / uRes.y;',
@@ -118,31 +139,61 @@
     '  float f2 = fbm(r * 1.85 - vec2(t * 0.27, t * 0.15) + 3.10);',
     '  float field = f1 + 0.32 * f2;',
     '',
-    /* ---- 三条等值线 = 三股流光 ---- */
+    /* ---- 弥散光团：三层低频色雾，尺度、速度、色相都错开 ----
+       只用「等值线光丝」的话画面是几根亮线，背景偏空；光团铺开才有「弥散」感。 */
+    '  float c1 = fbm(p * 0.55 + vec2(t * 0.08, -t * 0.05) + 2.10);',
+    '  float c2 = fbm(p * 0.85 + vec2(-t * 0.10, t * 0.07) + 5.40);',
+    '  float c3 = fbm(r * 0.42 + vec2(t * 0.12, t * 0.04) + 9.90);',
+    /* fbm 的值域集中在 0.3~0.7，门槛要落在这个区间里才铺得开；
+       太高的话大半屏都被挡在门外，背景就成了几块孤零零的亮斑。 */
+    '  float blob1 = smoothstep(0.34, 0.78, c1);',
+    '  float blob2 = smoothstep(0.38, 0.82, c2);',
+    '  float blob3 = smoothstep(0.36, 0.80, c3);',
+    '',
+    /* ---- 细光丝：留作点缀，权重比光团低，只负责给画面一点「流」的纹理 ---- */
     '  float l1 = silk(field, 0.560, 0.030);',
     '  float l2 = silk(field, 0.690, 0.026);',
     '  float l3 = silk(field, 0.818, 0.033);',
-    '  float lum = l1 + 0.92 * l2 + 0.84 * l3;',
+    '  float strands = (l1 + 0.92 * l2 + 0.84 * l3) * (0.02 + 1.35 * f1);',
     '',
-    /* 用同一个低频场给丝调制明暗：同一条丝上一段亮一段暗，像光在里面流。
-       底下留一点点基数，不然整片就全黑了 */
-    '  lum *= 0.02 + 1.35 * f1;',
+    /* ---- 色相沿屏幕横向铺开，再被低频噪声揉一下，免得像竖直的色条 ---- */
+    '  float gx = 0.5 + (uv.x + 0.30 * sin(uv.y * 1.6 + t * 0.32)) / (aspect * 1.08);',
     '',
-    /* ---- 色相沿屏幕横向平滑过渡：青 → 紫 → 粉，和按钮渐变同序 ---- */
-    '  float gx = clamp(0.5 + (uv.x + 0.30 * sin(uv.y * 1.6 + t * 0.32)) / (aspect * 0.85), 0.0, 1.0);',
-    '  vec3 cCyan   = vec3(0.133, 0.827, 0.933);   // #22d3ee',
-    '  vec3 cViolet = vec3(0.659, 0.333, 0.969);   // #a855f7',
-    '  vec3 cPink   = vec3(0.910, 0.475, 0.976);   // #e879f9',
-    '  vec3 tint = mix(cCyan, cViolet, smoothstep(0.02, 0.60, gx));',
-    '  tint = mix(tint, cPink, smoothstep(0.52, 0.98, gx));',
+    '  float warp = fbm(p * 0.62 + vec2(-t * 0.07, t * 0.05) + 11.7) - 0.5;',
+    '  float hue = gx + 0.34 * warp + 0.05 * sin(t * 0.21);',
+    '',
+    /* 三层雾各取色带上不同的位置：同屏能同时看到冷色和暖色，
+       叠出来的中间态才不是六个色相之间的直线插值 */
+    '  vec3 colA = ramp6(hue);',
+    '  vec3 colB = ramp6(hue * 0.70 + 0.34 + 0.16 * c2);',
+    '  vec3 colC = ramp6(hue * 0.55 + 0.62 - 0.14 * c1);',
+    '  vec3 colS = mix(colA, colB, smoothstep(0.30, 0.72, f2));',
+    '',
+    '  float wA = 0.62 * blob1;',
+    '  float wB = 0.50 * blob2;',
+    '  float wC = 0.38 * blob3;',
+    '  float wS = 0.52 * strands;',
+    '  float wSum = wA + wB + wC + wS;',
+    '',
+    /* 颜色按权重取平均，保证 tint 始终落在色带内部，不会越界溢成纯白 */
+    '  vec3 tint = (colA * wA + colB * wB + colC * wC + colS * wS) / max(wSum, 1e-3);',
     '',
     /* ---- 垂直分布：亮度集中在首屏中上部，往下迅速收干，正文区保持干净 ---- */
-    '  float vy = (uv.y - 0.20) / 0.36;',
-    '  lum *= exp(-vy * vy);',
-    '  lum *= 0.50 + 0.50 * smoothstep(1.55, 0.30, abs(uv.x));',
+    /* 亮区放宽到首屏整个高度，再往下缓缓收干 —— 只压在顶部一条的话，
+       首屏以下整片就是死黑，页面会显得头重脚轻。 */
+    '  float vy = (uv.y - 0.16) / 0.50;',
+    /* 增益：三层雾各自被 smoothstep 压到 0..1，加权后峰值也就 1 上下，
+       直接乘强度的话整屏都趴在 10% 亮度以下，看不出「光」。这里先放大再截断。 */
+    /* 增益只给到「看得出是光」的程度：背景铺满整个视口，任何一点过亮都会
+       把压在上面的正文吃掉。宁可偏暗，也不能让文字对比度掉下来。 */
+    /* 浅色底上同样强度的光会直接把白底染成一片粉黄，正文对比度就没了；
+       所以增益按主题分两档 —— 深色靠加法堆亮度，浅色只能靠减法留白。 */
+    '  float lum = wSum * mix(0.46, 0.92, uTheme) * uGain * exp(-vy * vy);',
+    '  lum *= 0.55 + 0.45 * smoothstep(1.55, 0.30, abs(uv.x));',
     '  lum *= 1.0 + 0.90 * infl;          // 光标附近整体提亮',
     '',
-    '  float amt = clamp(lum, 0.0, 1.6);',
+    /* 上限也压低：再亮也只到半透，再往上就成了一堵彩墙 */
+    '  float amt = clamp(lum, 0.0, mix(0.42, 0.72, uTheme));',
     '',
     /* ---- 底色与主题强度 ---- */
     '  vec3 bgDark  = vec3(0.031, 0.031, 0.047);   // #08080c',
@@ -150,7 +201,7 @@
     '  vec3 bg = mix(bgLight, bgDark, uTheme);',
     '',
     /* 强度压得比较低：这是背景，不能和正文抢对比度 */
-    '  float strength = mix(0.54, 0.80, uTheme);',
+    '  float strength = mix(0.36, 0.62, uTheme);',
     '  vec3 col = mix(bg, tint, clamp(amt * strength, 0.0, 1.0));',
     '',
     /* 深色下压点暗角，视觉重心收到中间 */
@@ -178,12 +229,18 @@
 
   if (!gl) { document.documentElement.classList.add('fx-off'); return; }
 
+  /* 着色器编译失败时会静默退回 CSS 兜底 —— 页面上看不出报错，
+     只是背景一直不是设计的样子。把它挂到 window 上，离线截图脚本和
+     调试时能直接查到，不用靠猜。 */
+  window.__fxError = null;
+
   function compile(type, src) {
     var sh = gl.createShader(type);
     gl.shaderSource(sh, src);
     gl.compileShader(sh);
     if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-      if (window.console) console.warn('[flow] shader 编译失败：' + gl.getShaderInfoLog(sh));
+      window.__fxError = 'shader 编译失败：' + gl.getShaderInfoLog(sh);
+      if (window.console) console.warn('[flow] ' + window.__fxError);
       return null;
     }
     return sh;
@@ -198,7 +255,8 @@
   gl.attachShader(prog, fs);
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-    if (window.console) console.warn('[flow] 着色器链接失败');
+    window.__fxError = '着色器链接失败：' + gl.getProgramInfoLog(prog);
+    if (window.console) console.warn('[flow] ' + window.__fxError);
     document.documentElement.classList.add('fx-off');
     return;
   }
@@ -218,6 +276,19 @@
   var uMouse = gl.getUniformLocation(prog, 'uMouse');
   var uTheme = gl.getUniformLocation(prog, 'uTheme');
   var uMotion = gl.getUniformLocation(prog, 'uMotion');
+  var uGain = gl.getUniformLocation(prog, 'uGain');
+
+  /* 首页有 home.css 这层专属设计层，文档页没有。文档页是长文阅读，
+     背景要更收敛，否则正文对比度不够 —— 用设计层在不在来分档。 */
+  var gain = 1;
+  (function () {
+    var sheets = document.styleSheets;
+    for (var i = 0; i < sheets.length; i++) {
+      var href = sheets[i].href || '';
+      if (/home\.css/.test(href)) { gain = 1; return; }
+    }
+    gain = 0.55;
+  })();
 
   /* ----------------------------------------------------------------------
      3. 尺寸与分辨率
@@ -252,6 +323,7 @@
     gl.uniform2f(uMouse, cur.x, cur.y);
     gl.uniform1f(uTheme, theme);
     gl.uniform1f(uMotion, reduceMotion ? 0 : 1);
+    gl.uniform1f(uGain, gain);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 

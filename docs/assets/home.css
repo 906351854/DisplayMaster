@@ -1,0 +1,1430 @@
+/* ==========================================================================
+   Display Master — 首页设计层
+   --------------------------------------------------------------------------
+   只给 index.html 用。style.css 仍然负责「全站通用骨架 + 菜单示意图 + 版本列表
+   + 站长面板 + 流光背景」，这里在它之上叠一层首页专属的视觉与动效。
+
+   分层原则：
+     · style.css 里已经好用的东西（.mock-* 菜单示意图、.cl-* 版本列表、
+       canvas.fx 流光、.code 代码块、统计面板）这里一个字都不改，只做增强。
+     · 首页的配色、版式、卡片、按钮、导航、Hero 全部在这里重做，覆盖同名类。
+
+   动效原则：
+     · 一律非线性。缓动只用下面 --ease-* 那几条弹簧曲线，不用 linear / ease。
+     · 没有 JS 就不动：所有「初始隐藏」都挂在 html.js 下，脚本没跑起来时页面
+       是完整可读的。
+     · 系统开了「减少动效」就把动效整体关掉（html.rm），只保留静态终态。
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   0. 首页专用变量
+   -------------------------------------------------------------------------- */
+
+:root {
+  /* 扩展调色板：图标那组霓虹（青/紫/粉）之外，再补六个色相给卡片各自上色 */
+  --c-cyan: #22d3ee;
+  --c-sky: #38bdf8;
+  --c-blue: #60a5fa;
+  --c-indigo: #818cf8;
+  --c-violet: #a855f7;
+  --c-fuchsia: #e879f9;
+  --c-rose: #fb7185;
+  --c-amber: #fbbf24;
+  --c-emerald: #34d399;
+  --c-teal: #2dd4bf;
+
+  /* 弹簧曲线。--ease-out 是主力（快起慢收），--ease-back 带一点回弹，
+     --ease-inout 用于位移类的往复运动 */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-back: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-inout: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-in: cubic-bezier(0.5, 0, 0.75, 0);
+
+  /* 玻璃拟态表面 */
+  --glass: rgba(18, 18, 27, 0.62);
+  --glass-2: rgba(25, 25, 36, 0.72);
+  --glass-line: rgba(255, 255, 255, 0.08);
+  --glass-hi: rgba(255, 255, 255, 0.16);
+}
+
+:root[data-theme="light"] {
+  --glass: rgba(255, 255, 255, 0.66);
+  --glass-2: rgba(255, 255, 255, 0.82);
+  --glass-line: rgba(16, 16, 30, 0.08);
+  --glass-hi: rgba(16, 16, 30, 0.14);
+}
+
+/* 让下面这些自定义属性可以被关键帧插值 —— 滑块位置、渐变流动都靠它 */
+@property --t {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+@property --flow {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+@property --angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+/* --------------------------------------------------------------------------
+   1. 动效基元
+   -------------------------------------------------------------------------- */
+
+@keyframes float-y {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  50%      { transform: translate3d(0, -10px, 0) rotate(-1.2deg); }
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes pulse-dot {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50%      { transform: scale(1.5); opacity: 0.55; }
+}
+
+@keyframes shimmer {
+  0%   { transform: translateX(-120%) skewX(-18deg); }
+  100% { transform: translateX(220%) skewX(-18deg); }
+}
+
+@keyframes border-spin {
+  to { --angle: 360deg; }
+}
+
+@keyframes cue {
+  0%   { transform: translateY(0); opacity: 0; }
+  30%  { opacity: 1; }
+  100% { transform: translateY(16px); opacity: 0; }
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translate3d(0, 26px, 0) scale(0.985); }
+  to   { opacity: 1; transform: none; }
+}
+
+@keyframes ch-in {
+  from { opacity: 0; transform: translate3d(0, 0.72em, 0) rotate(7deg) scale(0.86); }
+  to   { opacity: 1; transform: none; }
+}
+
+@keyframes blob {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  33%      { transform: translate3d(4%, -6%, 0) scale(1.08); }
+  66%      { transform: translate3d(-5%, 4%, 0) scale(0.94); }
+}
+
+/* 滚动进场：只有 html.js 下才隐藏，脚本没跑起来时内容照样可读 */
+html.js [data-reveal] {
+  opacity: 0;
+  transform: translate3d(0, 30px, 0) scale(0.98);
+  filter: blur(8px);
+  transition:
+    opacity 0.9s var(--ease-out) var(--d, 0ms),
+    transform 1.05s var(--ease-back) var(--d, 0ms),
+    filter 0.8s var(--ease-out) var(--d, 0ms);
+  will-change: opacity, transform, filter;
+}
+html.js [data-reveal="left"]  { transform: translate3d(-36px, 0, 0) scale(0.98); }
+html.js [data-reveal="right"] { transform: translate3d(36px, 0, 0) scale(0.98); }
+html.js [data-reveal="scale"] { transform: scale(0.9); }
+html.js [data-reveal="fade"]  { transform: none; }
+
+html.js [data-reveal].in {
+  opacity: 1;
+  transform: none;
+  filter: blur(0);
+}
+
+/* 逐字入场 */
+html.js [data-split] .ch {
+  display: inline-block;
+  opacity: 0;
+  transform: translate3d(0, 0.72em, 0) rotate(7deg) scale(0.86);
+  will-change: transform, opacity;
+}
+html.js [data-split].in .ch {
+  animation: ch-in 1s var(--ease-back) both;
+  animation-delay: calc(var(--i, 0) * 34ms + 120ms);
+}
+
+/* --------------------------------------------------------------------------
+   1b. 顶部品牌大字（整页最先看到的东西）
+   --------------------------------------------------------------------------
+   六色色带是全站配色的基准：青 → 靛 → 紫 → 品红 → 玫红 → 琥珀。
+   背景弥散光（assets/flow.js）、主按钮、图标光环、页脚都从这条带上取色，
+   所以改配色只改 --c-* 这几个变量 + 着色器里的六段色标，别处不用动。 */
+
+.masthead {
+  position: relative;
+  padding: clamp(26px, 4.2vw, 52px) 0 clamp(6px, 1.2vw, 14px);
+  text-align: center;
+  isolation: isolate;
+}
+/* 大字背后一团同色系的柔光，把它从背景里托起来 */
+.masthead::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -10%;
+  width: min(1180px, 130%);
+  height: 190%;
+  transform: translateX(-50%);
+  background:
+    radial-gradient(38% 44% at 24% 52%, rgba(34, 211, 238, 0.30), transparent 70%),
+    radial-gradient(34% 42% at 46% 46%, rgba(168, 85, 247, 0.32), transparent 70%),
+    radial-gradient(34% 42% at 66% 52%, rgba(232, 121, 249, 0.26), transparent 70%),
+    radial-gradient(30% 38% at 84% 50%, rgba(251, 191, 36, 0.22), transparent 70%);
+  filter: blur(58px);
+  opacity: 0.7;
+  pointer-events: none;
+  z-index: -1;
+  animation: blob-center 20s var(--ease-inout) infinite;
+}
+
+.masthead-mark {
+  position: relative;   /* .ch 的 offsetLeft 要以这一行为参照，否则量到的是相对 body 的偏移 */
+  margin: 0;
+  font-size: clamp(2.5rem, 11.4vw, 8.8rem);
+  font-weight: 800;
+  line-height: 0.96;
+  letter-spacing: -0.052em;
+  /* 字宽撑满容器又不能溢出：nowrap + 字号跟着视口走（11.4vw 已在上面给出） */
+  white-space: nowrap;
+  color: var(--c-violet);   /* 脚本没跑起来时的兜底色 */
+  user-select: none;
+}
+/* 逐字切片：每个字各自裁一条连续色带，整行看起来仍是同一条渐变在流 */
+html.js .masthead-mark .ch {
+  /* 末尾不接回青色：整行从青一路走到琥珀。流光动画靠 background-position
+     往回推，推到头就是首尾相接的循环，但静态看不会「最后一个字突然变青」。 */
+  background-image: linear-gradient(100deg,
+    var(--c-cyan) 0%, var(--c-indigo) 18%, var(--c-violet) 38%,
+    var(--c-fuchsia) 58%, var(--c-rose) 78%, var(--c-amber) 100%);
+  background-size: var(--lw, 900px) 100%;
+  background-position: calc(-1 * var(--x, 0px) + var(--flow)) 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+}
+html.js .masthead-mark.in .ch {
+  animation:
+    ch-in 1.05s var(--ease-back) both,
+    mark-flow 16s var(--ease-inout) 1.1s infinite alternate;
+  animation-delay: calc(var(--i, 0) * 42ms + 90ms), 1.1s;
+}
+@keyframes mark-flow {
+  from { --flow: 0px; }
+  to   { --flow: -420px; }
+}
+
+/* 副标：两侧各一条渐变细线，线从中间往两边长出来 */
+.masthead-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  margin: clamp(14px, 2.2vw, 26px) 0 0;
+  font-size: clamp(0.78rem, 1.5vw, 0.98rem);
+  letter-spacing: 0.34em;
+  text-indent: 0.34em;   /* 抵消末字的字距，让整行视觉居中 */
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.masthead-line {
+  display: block;
+  width: clamp(26px, 7vw, 92px);
+  height: 1.5px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, var(--c-cyan));
+  transform-origin: 100% 50%;
+  transition: transform 1.2s var(--ease-out) 0.5s;
+}
+.masthead-line:last-child {
+  background: linear-gradient(90deg, var(--c-amber), transparent);
+  transform-origin: 0 50%;
+}
+html.js .masthead-tag:not(.in) .masthead-line { transform: scaleX(0); }
+
+/* --------------------------------------------------------------------------
+   2. 顶部进度条 + 导航
+   -------------------------------------------------------------------------- */
+
+/* 阅读进度：一条从左往右的渐变细线，跟着滚动走 */
+.progress {
+  position: fixed;
+  top: 0; left: 0;
+  z-index: 200;
+  height: 2px;
+  width: 100%;
+  transform-origin: 0 50%;
+  transform: scaleX(var(--p, 0));
+  background: linear-gradient(90deg, var(--c-cyan), var(--c-violet) 55%, var(--c-fuchsia));
+  box-shadow: 0 0 14px rgba(168, 85, 247, 0.7);
+  pointer-events: none;
+}
+
+.nav {
+  height: 64px;
+  background: transparent;
+  border-bottom: 1px solid transparent;
+  transition: height 0.5s var(--ease-out), background 0.5s var(--ease-out),
+              border-color 0.5s var(--ease-out), box-shadow 0.5s var(--ease-out);
+}
+.nav.scrolled {
+  height: 54px;
+  background: var(--nav-bg);
+  border-bottom-color: var(--glass-line);
+  box-shadow: 0 10px 40px -24px rgba(0, 0, 0, 0.7);
+}
+.nav.scrolled .nav-brand img { transform: scale(0.88); }
+
+.nav-brand {
+  font-size: 1rem;
+  letter-spacing: -0.015em;
+}
+.nav-brand img {
+  border-radius: 8px;
+  box-shadow: 0 4px 14px -4px rgba(168, 85, 247, 0.6);
+  transition: transform 0.6s var(--ease-back);
+}
+.nav-brand:hover img { transform: scale(1.1) rotate(-6deg); }
+
+/* 导航链接：底部一条跟着悬停滑动的渐变线 */
+.nav-links { gap: 2px; }
+.nav-links a {
+  position: relative;
+  padding: 8px 13px;
+  border-radius: 999px;
+  font-size: 0.9rem;
+  transition: color 0.3s var(--ease-out), background 0.3s var(--ease-out);
+}
+.nav-links a::after {
+  content: "";
+  position: absolute;
+  left: 13px; right: 13px; bottom: 4px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--gradient);
+  transform: scaleX(0);
+  transform-origin: 50% 50%;
+  transition: transform 0.5s var(--ease-back);
+}
+.nav-links a:hover { background: transparent; color: var(--text); }
+.nav-links a:hover::after,
+.nav-links a.active::after { transform: scaleX(1); }
+.nav-links a.active { background: transparent; }
+
+.theme-btn, .nav-toggle {
+  border-radius: 999px;
+  background: var(--glass);
+  border-color: var(--glass-line);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  transition: transform 0.5s var(--ease-back), color 0.3s var(--ease-out),
+              border-color 0.3s var(--ease-out), background 0.3s var(--ease-out);
+}
+.theme-btn:hover { transform: rotate(25deg) scale(1.08); color: var(--c-amber); border-color: var(--glass-hi); }
+.nav-toggle:hover { transform: scale(1.08); }
+
+/* --------------------------------------------------------------------------
+   3. Hero
+   -------------------------------------------------------------------------- */
+
+.hero {
+  padding: 44px 0 72px;
+  isolation: isolate;
+}
+/* 首屏那层霓虹光晕换成三团会呼吸的色雾，颜色比原来更开 */
+.hero::before {
+  top: -220px;
+  width: 980px;
+  height: 640px;
+  background:
+    radial-gradient(42% 46% at 28% 40%, rgba(34, 211, 238, 0.42), transparent 70%),
+    radial-gradient(40% 44% at 72% 36%, rgba(168, 85, 247, 0.46), transparent 70%),
+    radial-gradient(36% 40% at 52% 70%, rgba(232, 121, 249, 0.30), transparent 72%);
+  filter: blur(60px);
+  opacity: 0.55;
+  /* 注意：style.css 里这个伪元素靠 translateX(-50%) 居中，所以这里的关键帧
+     必须自己带上 -50%，否则一加上动画光晕就跑到右边去了 */
+  animation: blob-center 22s var(--ease-inout) infinite;
+}
+@keyframes blob-center {
+  0%, 100% { transform: translate3d(-50%, 0, 0) scale(1); }
+  33%      { transform: translate3d(-46%, -6%, 0) scale(1.08); }
+  66%      { transform: translate3d(-55%, 4%, 0) scale(0.94); }
+}
+
+/* 图标外面套一个「光环」：两圈反向旋转的锥形渐变 */
+.hero-orb {
+  position: relative;
+  width: 124px;
+  height: 124px;
+  margin: 0 auto 22px;
+  display: grid;
+  place-items: center;
+  animation: float-y 7s var(--ease-inout) infinite;
+}
+.hero-orb::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: conic-gradient(from var(--angle),
+    var(--c-cyan), var(--c-violet), var(--c-fuchsia), var(--c-amber), var(--c-cyan));
+  filter: blur(18px);
+  opacity: 0.55;
+  animation: border-spin 9s linear infinite;
+}
+.orb-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  padding: 1.5px;
+  background: conic-gradient(from var(--angle),
+    transparent 0deg, var(--c-cyan) 70deg, var(--c-fuchsia) 150deg, transparent 240deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: border-spin 6s linear infinite;
+}
+.orb-ring--2 {
+  inset: -16px;
+  opacity: 0.45;
+  animation-duration: 11s;
+  animation-direction: reverse;
+}
+.hero-icon {
+  position: relative;
+  width: 98px;
+  height: 98px;
+  margin: 0;
+  border-radius: 23px;
+  box-shadow: 0 22px 50px -14px rgba(0, 0, 0, 0.75), 0 0 0 1px var(--glass-line);
+}
+
+.badge {
+  position: relative;
+  overflow: hidden;
+  padding: 6px 16px 6px 13px;
+  font-size: 0.8rem;
+  color: var(--text);
+  background: var(--glass);
+  border-color: var(--glass-line);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 8px 30px -16px rgba(168, 85, 247, 0.7);
+  transition: transform 0.5s var(--ease-back), border-color 0.3s var(--ease-out);
+}
+.badge:hover { transform: translateY(-2px) scale(1.03); border-color: var(--glass-hi); }
+/* 一道从左扫到右的高光 */
+.badge::after {
+  content: "";
+  position: absolute;
+  top: 0; bottom: 0; left: 0;
+  width: 46%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  animation: shimmer 4.6s var(--ease-inout) infinite;
+}
+.badge .dot {
+  width: 7px; height: 7px;
+  animation: pulse-dot 2.4s var(--ease-inout) infinite;
+}
+
+.hero h1 {
+  font-size: clamp(2.4rem, 6.6vw, 4.3rem);
+  line-height: 1.14;
+  letter-spacing: -0.035em;
+  margin-bottom: 22px;
+  text-shadow: none;   /* 逐字动画下投影会糊住渐变字 */
+}
+/* 渐变那一行：整行的渐变被切到每个字上（home.js 量好位置），
+   --flow 让色带在字里横向流动。脚本没跑起来时保留 style.css 的整行渐变。 */
+html.js .hero h1 .grad {
+  display: inline-block;
+  position: relative;
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  color: var(--c-violet);
+  animation: flow 9s linear infinite;
+}
+@keyframes flow {
+  to { --flow: 400px; }
+}
+html.js .hero h1 .grad .ch {
+  background-image: linear-gradient(100deg,
+    var(--c-cyan) 0%, var(--c-indigo) 22%, var(--c-violet) 42%,
+    var(--c-fuchsia) 62%, var(--c-rose) 78%, var(--c-amber) 92%, var(--c-cyan) 100%);
+  background-size: var(--lw, 600px) 100%;
+  background-position: calc(-1 * var(--x, 0px) + var(--flow)) 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+}
+
+.hero-sub {
+  font-size: clamp(1rem, 2.2vw, 1.16rem);
+  max-width: 640px;
+  margin-bottom: 36px;
+}
+
+.hero-actions { gap: 14px; margin-bottom: 30px; }
+
+/* 主按钮：渐变底 + 扫光 + 磁吸（位移由 home.js 写进 --mx/--my） */
+.btn {
+  position: relative;
+  overflow: hidden;
+  padding: 13px 26px;
+  border-radius: 14px;
+  transition: transform 0.45s var(--ease-back), box-shadow 0.45s var(--ease-out),
+              background 0.3s var(--ease-out), border-color 0.3s var(--ease-out);
+  transform: translate3d(var(--mx, 0px), var(--my, 0px), 0);
+}
+.btn-primary {
+  background: linear-gradient(110deg, var(--c-cyan), var(--c-violet) 50%, var(--c-fuchsia));
+  background-size: 180% 100%;
+  color: #0a0a12;
+  box-shadow: 0 10px 34px -10px rgba(168, 85, 247, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.18) inset;
+}
+.btn-primary:hover {
+  background-position: 100% 0;
+  box-shadow: 0 16px 44px -10px rgba(232, 121, 249, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.3) inset;
+}
+.btn-primary::after {
+  content: "";
+  position: absolute;
+  top: 0; bottom: 0; left: 0;
+  width: 42%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+  animation: shimmer 3.4s var(--ease-inout) infinite;
+  pointer-events: none;
+}
+.btn-ghost {
+  background: var(--glass);
+  border-color: var(--glass-line);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+.btn-ghost:hover {
+  background: var(--glass-2);
+  border-color: transparent;
+  box-shadow: 0 0 0 1px var(--c-violet), 0 12px 34px -14px rgba(168, 85, 247, 0.7);
+}
+.btn .ver {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(10, 10, 18, 0.16);
+  opacity: 1;
+}
+
+/* 元信息改成一枚枚小胶囊 */
+.hero-meta {
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+.hero-meta .meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-line);
+  background: var(--glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: transform 0.5s var(--ease-back), border-color 0.3s var(--ease-out), color 0.3s var(--ease-out);
+}
+.hero-meta .meta-chip:hover {
+  transform: translateY(-2px);
+  border-color: var(--glass-hi);
+  color: var(--text);
+}
+
+/* 往下滚的提示 */
+.scroll-cue {
+  display: inline-grid;
+  justify-items: center;
+  gap: 8px;
+  margin-top: 40px;
+  font-size: 0.72rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.scroll-cue:hover { color: var(--text); }
+.scroll-cue i {
+  position: relative;
+  display: block;
+  width: 22px;
+  height: 34px;
+  border-radius: 12px;
+  border: 1.5px solid var(--glass-hi);
+}
+.scroll-cue i::after {
+  content: "";
+  position: absolute;
+  left: 50%; top: 7px;
+  width: 3px; height: 7px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--c-cyan);
+  box-shadow: 0 0 10px var(--c-cyan);
+  animation: cue 2.2s var(--ease-inout) infinite;
+}
+
+/* --------------------------------------------------------------------------
+   4. 通用：章节标题、玻璃卡片、渐变描边、聚光
+   -------------------------------------------------------------------------- */
+
+section { padding: 96px 0; }
+section.tight { padding: 64px 0; }
+
+.section-head {
+  max-width: 680px;
+  margin-bottom: 48px;
+}
+.section-head.center {
+  margin-left: auto;
+  margin-right: auto;
+  text-align: center;
+}
+.section-head h2 {
+  font-size: clamp(1.7rem, 3.8vw, 2.5rem);
+  letter-spacing: -0.03em;
+  margin-bottom: 14px;
+}
+.section-head p { font-size: 1.03rem; }
+
+/* 章节小标：一枚带渐变描边的小胶囊 */
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 14px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text);
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+}
+.eyebrow::before {
+  content: "";
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--hue, var(--c-violet));
+  box-shadow: 0 0 10px var(--hue, var(--c-violet));
+}
+
+/* 玻璃卡片：1px 渐变描边 + 跟随鼠标的聚光 */
+.glass-card {
+  position: relative;
+  border-radius: 22px;
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  transition: transform 0.6s var(--ease-out), border-color 0.4s var(--ease-out),
+              box-shadow 0.6s var(--ease-out);
+}
+
+/* --------------------------------------------------------------------------
+   5. 菜单示意图：入场 + 自动演示
+   -------------------------------------------------------------------------- */
+
+.mock-stage {
+  position: relative;
+  perspective: 1600px;
+}
+html.js .mock-stage[data-reveal] {
+  transform: translate3d(0, 60px, 0) rotateX(14deg) scale(0.94);
+  transform-origin: 50% 0;
+}
+html.js .mock-stage[data-reveal].in { transform: none; }
+
+.mock-menubar {
+  box-shadow: 0 20px 60px -30px rgba(0, 0, 0, 0.8);
+}
+
+/* 自动演示用的样式由 home.js 直接改 --t 和数值文字（见 initMockDemo），
+   这里只给被演示的那张卡加一圈呼吸描边，暗示「这里在动」 */
+html.js .mock-stage.playing .mock-card:nth-child(1) {
+  box-shadow: 0 0 0 1px rgba(59, 140, 255, 0.45), 0 0 26px -8px rgba(59, 140, 255, 0.55);
+  transition: box-shadow 0.8s var(--ease-out);
+}
+
+/* --------------------------------------------------------------------------
+   6. 屏幕圆角实验室（1.7.x 的新功能，做成可交互的）
+   -------------------------------------------------------------------------- */
+
+.corner-lab {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 26px;
+  /* 两列各自按内容高度排，不互相拉齐 —— 左边那块屏撑不满右边的说明文字那么高 */
+  align-items: start;
+}
+
+.corner-stage {
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* 屏幕本体：黑底舞台上摆一块带圆角的「屏」 */
+.corner-screen-wrap {
+  position: relative;
+  border-radius: 16px;
+  padding: 26px;
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(168, 85, 247, 0.16), transparent 60%),
+    #05050a;
+  border: 1px solid var(--glass-line);
+  overflow: hidden;
+}
+:root[data-theme="light"] .corner-screen-wrap {
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(168, 85, 247, 0.12), transparent 60%),
+    #e9e9f2;
+}
+.corner-screen {
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 24px 40px rgba(0, 0, 0, 0.55));
+}
+.corner-screen .bezel {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.22);
+  stroke-width: 2;
+}
+:root[data-theme="light"] .corner-screen .bezel { stroke: rgba(16, 16, 30, 0.25); }
+
+/* 控件区 */
+.corner-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) auto auto;
+  gap: 18px;
+  align-items: center;
+}
+.ctl {
+  display: grid;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+.ctl-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+.ctl-head b {
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 滑块：轨道是渐变，圆头带光晕 */
+input[type="range"].range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 22px;
+  background: none;
+  cursor: pointer;
+  margin: 0;
+}
+input[type="range"].range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--c-cyan), var(--c-violet) 55%, var(--c-fuchsia));
+  box-shadow: inset 0 0 0 1px var(--glass-line);
+}
+input[type="range"].range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px; height: 20px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: #fff;
+  border: 0;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5), 0 0 0 4px rgba(168, 85, 247, 0.28);
+  transition: transform 0.4s var(--ease-back), box-shadow 0.4s var(--ease-out);
+}
+input[type="range"].range:hover::-webkit-slider-thumb,
+input[type="range"].range:focus-visible::-webkit-slider-thumb {
+  transform: scale(1.18);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.55), 0 0 0 7px rgba(168, 85, 247, 0.26);
+}
+input[type="range"].range::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--c-cyan), var(--c-violet) 55%, var(--c-fuchsia));
+}
+input[type="range"].range::-moz-range-thumb {
+  width: 20px; height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5), 0 0 0 4px rgba(168, 85, 247, 0.28);
+}
+
+/* 三档形状：分段控件，选中的那块背后有滑动的胶囊 */
+.seg {
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--glass-line);
+  isolation: isolate;
+}
+.seg button {
+  position: relative;
+  z-index: 1;
+  border: 0;
+  background: none;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.35s var(--ease-out);
+  white-space: nowrap;
+}
+.seg button[aria-checked="true"] { color: #0a0a12; }
+.seg .seg-pill {
+  position: absolute;
+  z-index: 0;
+  top: 3px; bottom: 3px;
+  left: 3px;
+  width: var(--w, 0px);
+  transform: translateX(var(--x, 0px));
+  border-radius: 999px;
+  background: linear-gradient(110deg, var(--c-cyan), var(--c-violet) 55%, var(--c-fuchsia));
+  box-shadow: 0 6px 20px -8px rgba(168, 85, 247, 0.9);
+  transition: transform 0.6s var(--ease-back), width 0.6s var(--ease-back);
+}
+
+/* 开关 */
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.switch i {
+  position: relative;
+  width: 44px; height: 26px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--glass-line);
+  transition: background 0.45s var(--ease-out), box-shadow 0.45s var(--ease-out);
+}
+.switch i::after {
+  content: "";
+  position: absolute;
+  top: 3px; left: 3px;
+  width: 20px; height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  transition: transform 0.5s var(--ease-back);
+}
+.switch[aria-pressed="true"] i {
+  background: linear-gradient(110deg, var(--c-cyan), var(--c-violet));
+  box-shadow: 0 0 22px -6px rgba(168, 85, 247, 0.9);
+}
+.switch[aria-pressed="true"] i::after { transform: translateX(18px); }
+
+/* 右侧：放大镜 + 曲率曲线 */
+.corner-inspect {
+  padding: 22px;
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+.inspect-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+.inspect-title b {
+  font-family: var(--font-mono);
+  color: var(--text);
+  font-size: 0.84rem;
+}
+.corner-zoom, .corner-curv {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 14px;
+  background: #05050a;
+  border: 1px solid var(--glass-line);
+}
+:root[data-theme="light"] .corner-zoom,
+:root[data-theme="light"] .corner-curv { background: #f1f1f7; }
+
+.corner-zoom .edge { stroke: rgba(255, 255, 255, 0.18); stroke-width: 1; stroke-dasharray: 4 4; }
+:root[data-theme="light"] .corner-zoom .edge { stroke: rgba(16, 16, 30, 0.2); }
+.corner-zoom .curve { fill: none; stroke-width: 2; stroke-linecap: round; }
+.corner-zoom .curve--ghost { opacity: 0.32; stroke-dasharray: 5 5; }
+.corner-zoom .curve--arc { stroke: var(--c-amber); }
+.corner-zoom .curve--smooth { stroke: var(--c-cyan); }
+.corner-zoom .curve--g2 { stroke: var(--c-fuchsia); }
+.corner-zoom .curve--live { stroke: #fff; stroke-width: 3; }
+:root[data-theme="light"] .corner-zoom .curve--live { stroke: #16161d; }
+
+.corner-curv .axis { stroke: rgba(255, 255, 255, 0.14); stroke-width: 1; }
+:root[data-theme="light"] .corner-curv .axis { stroke: rgba(16, 16, 30, 0.16); }
+.corner-curv .k-arc { fill: none; stroke: var(--c-amber); stroke-width: 1.6; stroke-dasharray: 5 5; opacity: 0.75; }
+.corner-curv .k-live { fill: none; stroke: var(--c-fuchsia); stroke-width: 2.6; stroke-linecap: round; }
+.corner-curv text { font: 500 10px var(--font-mono); fill: var(--text-dim); }
+
+.corner-note {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.65;
+  color: var(--text-muted);
+}
+.corner-note code { font-size: 0.82em; }
+
+/* --------------------------------------------------------------------------
+   7. 功能 Bento
+   -------------------------------------------------------------------------- */
+
+.bento {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.bento-card {
+  --hue: var(--c-violet);
+  position: relative;
+  grid-column: span 4;
+  padding: 26px;
+  border-radius: 24px;
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  overflow: hidden;
+  transform: translate3d(0, 0, 0);
+  transition: transform 0.7s var(--ease-out), border-color 0.4s var(--ease-out),
+              box-shadow 0.7s var(--ease-out);
+}
+.bento-card.wide { grid-column: span 8; }
+.bento-card.half { grid-column: span 6; }
+
+/* 渐变描边：只在左上/右下亮起来，像光从一角扫过 */
+.bento-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(140deg,
+    color-mix(in srgb, var(--hue) 75%, transparent) 0%,
+    transparent 38%,
+    transparent 62%,
+    color-mix(in srgb, var(--hue) 45%, transparent) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.55;
+  transition: opacity 0.5s var(--ease-out);
+  pointer-events: none;
+}
+/* 聚光：鼠标在哪，哪就亮一团该卡主色的雾 */
+.bento-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(460px circle at var(--mx, 50%) var(--my, 0%),
+    color-mix(in srgb, var(--hue) 26%, transparent), transparent 62%);
+  opacity: 0;
+  transition: opacity 0.5s var(--ease-out);
+  pointer-events: none;
+}
+.bento-card:hover {
+  border-color: transparent;
+  box-shadow: 0 30px 70px -30px color-mix(in srgb, var(--hue) 70%, transparent),
+              0 12px 34px -18px rgba(0, 0, 0, 0.7);
+}
+.bento-card:hover::before { opacity: 1; }
+.bento-card:hover::after { opacity: 1; }
+
+.bento-card > * { position: relative; z-index: 1; }
+
+/* 图标：渐变底的小方块，悬停时轻微弹一下 */
+.bento-icon {
+  width: 44px; height: 44px;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 18px;
+  color: #0a0a12;
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--hue) 92%, #fff),
+    color-mix(in srgb, var(--hue) 62%, #000));
+  box-shadow: 0 10px 26px -10px var(--hue), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  transition: transform 0.6s var(--ease-back);
+}
+.bento-icon svg { width: 21px; height: 21px; }
+.bento-card:hover .bento-icon { transform: translateY(-3px) rotate(-6deg) scale(1.08); }
+
+.bento-card h3 {
+  font-size: 1.14rem;
+  margin-bottom: 10px;
+  letter-spacing: -0.02em;
+}
+.bento-card p {
+  color: var(--text-muted);
+  font-size: 0.92rem;
+  margin: 0;
+}
+.bento-card p + p { margin-top: 0.7em; }
+.bento-card strong { color: var(--text); font-weight: 650; }
+.bento-card code { font-size: 0.82em; }
+
+/* 宽卡片右侧的小插画：纯 CSS 画的小控件，会自己动 */
+.bento-art {
+  position: absolute;
+  right: 26px;
+  bottom: 26px;
+  width: 190px;
+  display: grid;
+  gap: 10px;
+  opacity: 0.9;
+  pointer-events: none;
+}
+.bento-card.wide { padding-right: 250px; }
+/* 半宽卡片的小插画在右下角，正文最后一行会被压住 —— 底部留出一条 */
+.bento-card.half.with-art { padding-bottom: 96px; }
+
+.art-slider {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--glass-line);
+}
+.art-slider::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(6px + (100% - 12px) * var(--t, 0.6));
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--hue), color-mix(in srgb, var(--hue) 40%, #fff));
+}
+.art-slider::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: calc(6px + (100% - 12px) * var(--t, 0.6));
+  width: 14px; height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+html.js .bento-card:hover .art-slider:nth-child(1) { animation: art-slide 2.6s var(--ease-inout) infinite; }
+html.js .bento-card:hover .art-slider:nth-child(2) { animation: art-slide 2.6s var(--ease-inout) 0.25s infinite; }
+@keyframes art-slide {
+  0%, 100% { --t: 0.72; }
+  50%      { --t: 0.24; }
+}
+
+/* F1 / F2 键帽 */
+.art-keys { display: flex; gap: 8px; }
+.art-keys span {
+  display: grid;
+  place-items: center;
+  width: 46px; height: 40px;
+  border-radius: 10px;
+  font: 600 0.78rem var(--font-mono);
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--glass-line);
+  box-shadow: 0 3px 0 var(--glass-line);
+  transition: transform 0.25s var(--ease-out), box-shadow 0.25s var(--ease-out);
+}
+html.js .bento-card:hover .art-keys span:nth-child(1) { animation: key-press 2.4s var(--ease-inout) infinite; }
+html.js .bento-card:hover .art-keys span:nth-child(2) { animation: key-press 2.4s var(--ease-inout) 0.5s infinite; }
+@keyframes key-press {
+  0%, 40%, 100% { transform: translateY(0); box-shadow: 0 3px 0 var(--glass-line); }
+  12%           { transform: translateY(3px); box-shadow: 0 0 0 var(--glass-line); }
+}
+
+/* 开关小插画 */
+.art-switch {
+  position: relative;
+  width: 44px; height: 26px;
+  border-radius: 999px;
+  background: linear-gradient(110deg, var(--hue), color-mix(in srgb, var(--hue) 55%, #fff));
+  box-shadow: 0 0 20px -8px var(--hue);
+}
+.art-switch::after {
+  content: "";
+  position: absolute;
+  top: 3px; left: 3px;
+  width: 20px; height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.5s var(--ease-back);
+}
+html.js .bento-card:hover .art-switch::after { animation: art-switch 2.8s var(--ease-inout) infinite; }
+@keyframes art-switch {
+  0%, 45%, 100% { transform: translateX(0); }
+  55%, 90%      { transform: translateX(18px); }
+}
+
+/* --------------------------------------------------------------------------
+   8. 下载
+   -------------------------------------------------------------------------- */
+
+.download-box {
+  position: relative;
+  padding: 40px;
+  border-radius: 28px;
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  overflow: hidden;
+}
+/* 四周一圈缓慢旋转的锥形渐变描边 */
+.download-box::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(from var(--angle),
+    var(--c-cyan), var(--c-violet), var(--c-fuchsia), var(--c-amber), var(--c-emerald), var(--c-cyan));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.7;
+  animation: border-spin 14s linear infinite;
+  pointer-events: none;
+}
+.download-box::after {
+  right: -120px; top: -120px;
+  width: 380px; height: 380px;
+  background:
+    radial-gradient(circle at 40% 40%, rgba(34, 211, 238, 0.35), transparent 62%),
+    radial-gradient(circle at 70% 70%, rgba(232, 121, 249, 0.35), transparent 62%);
+  filter: blur(70px);
+  opacity: 0.5;
+  animation: blob 16s var(--ease-inout) infinite;
+}
+.download-box h3 { font-size: 1.5rem; letter-spacing: -0.03em; }
+.download-box .actions { gap: 12px; }
+
+.rel-meta { gap: 8px; margin-top: 16px; }
+.rel-meta span {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-line);
+  background: var(--surface-2);
+  font-size: 0.78rem;
+}
+
+.note {
+  border-radius: 18px;
+  border-color: var(--glass-line);
+  background: var(--glass);
+}
+
+/* --------------------------------------------------------------------------
+   9. 版本更新：时间轴 + 折叠动画
+   -------------------------------------------------------------------------- */
+
+.changelog { margin-top: 44px; position: relative; }
+.changelog-head h3 { font-size: 1.24rem; }
+
+.cl-item {
+  position: relative;
+  border-radius: 18px;
+  background: var(--glass);
+  border-color: var(--glass-line);
+  margin-bottom: 12px;
+  transition: border-color 0.4s var(--ease-out), background 0.4s var(--ease-out),
+              transform 0.6s var(--ease-out), box-shadow 0.6s var(--ease-out);
+}
+.cl-item:hover { transform: translateX(4px); border-color: var(--glass-hi); }
+.cl-item[open] {
+  background: var(--glass-2);
+  border-color: color-mix(in srgb, var(--c-violet) 45%, transparent);
+  box-shadow: 0 24px 60px -34px rgba(168, 85, 247, 0.7);
+}
+
+.cl-item > summary { padding: 15px 20px; }
+.cl-tag {
+  background: linear-gradient(120deg,
+    color-mix(in srgb, var(--c-cyan) 18%, transparent),
+    color-mix(in srgb, var(--c-fuchsia) 18%, transparent));
+  border-color: var(--glass-line);
+  transition: color 0.4s var(--ease-out), border-color 0.4s var(--ease-out);
+}
+.cl-item[open] .cl-tag {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--c-violet) 60%, transparent);
+}
+.cl-chev { transition: transform 0.55s var(--ease-back), color 0.3s var(--ease-out); }
+.cl-item[open] .cl-chev { transform: rotate(180deg); color: var(--c-violet); }
+
+/* 整栏折叠：第 4 条起收起来，由 .cl-more 按钮展开 */
+html.js .changelog.is-folded .cl-item:nth-of-type(n+4) { display: none; }
+html.js .changelog.is-unfolding .cl-item:nth-of-type(n+4) {
+  animation: rise 0.7s var(--ease-out) both;
+  animation-delay: calc((var(--n, 0)) * 55ms);
+}
+.cl-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 11px 22px;
+  font: inherit;
+  font-size: 0.9rem;
+  color: var(--text-dim);
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color 0.3s var(--ease-out), border-color 0.3s var(--ease-out),
+              transform 0.5s var(--ease-back), background 0.3s var(--ease-out);
+}
+.cl-more:hover {
+  color: var(--text);
+  border-color: var(--glass-hi);
+  transform: translateY(-2px);
+}
+.cl-more svg {
+  width: 16px; height: 16px;
+  transition: transform 0.55s var(--ease-back);
+}
+.cl-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+
+/* 折叠动画：body 用 grid-template-rows 从 0 展开（home.js 接管 details 的开关） */
+html.js .cl-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.55s var(--ease-out), opacity 0.45s var(--ease-out);
+  opacity: 0;
+  padding: 0 20px;
+}
+html.js .cl-body > .cl-body-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+html.js .cl-item.is-open .cl-body {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  padding-bottom: 18px;
+}
+html.js .cl-item:not(.is-open) .cl-body { padding-bottom: 0; }
+
+/* --------------------------------------------------------------------------
+   10. 文档入口
+   -------------------------------------------------------------------------- */
+
+/* 文档入口固定两列两行（style.css 的 grid-2 是 auto-fit，四张卡会排成 3 + 1） */
+#docs .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+
+.doc-card {
+  --hue: var(--c-cyan);
+  position: relative;
+  display: block;
+  padding: 26px;
+  border-radius: 22px;
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  color: inherit;
+  overflow: hidden;
+  transition: transform 0.6s var(--ease-out), border-color 0.4s var(--ease-out),
+              box-shadow 0.6s var(--ease-out);
+}
+.doc-card:hover {
+  color: inherit;
+  transform: translateY(-4px);
+  border-color: transparent;
+  box-shadow: 0 28px 60px -32px color-mix(in srgb, var(--hue) 75%, transparent);
+}
+/* 悬停时从底部升起一层该卡主色的雾 */
+.doc-card::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 62%;
+  background: linear-gradient(to top, color-mix(in srgb, var(--hue) 22%, transparent), transparent);
+  opacity: 0;
+  transition: opacity 0.5s var(--ease-out);
+  pointer-events: none;
+}
+.doc-card:hover::after { opacity: 1; }
+.doc-card > * { position: relative; z-index: 1; }
+.doc-card h3 { display: flex; align-items: center; gap: 9px; font-size: 1.12rem; }
+.doc-card h3 svg {
+  width: 16px; height: 16px;
+  color: var(--text-dim);
+  transition: transform 0.6s var(--ease-back), color 0.3s var(--ease-out);
+}
+.doc-card:hover h3 svg { color: var(--hue); transform: translateX(5px); }
+.doc-card p { color: var(--text-muted); font-size: 0.92rem; margin: 0; }
+.doc-card .doc-num {
+  font: 600 0.74rem var(--font-mono);
+  color: var(--hue);
+  letter-spacing: 0.1em;
+  margin-bottom: 12px;
+  display: block;
+}
+
+/* --------------------------------------------------------------------------
+   11. 页脚
+   -------------------------------------------------------------------------- */
+
+.footer {
+  position: relative;
+  margin-top: 40px;
+  padding: 56px 0 44px;
+  border-top: 1px solid var(--glass-line);
+  background: linear-gradient(to bottom, transparent, rgba(8, 8, 12, 0.5));
+}
+:root[data-theme="light"] .footer {
+  background: linear-gradient(to bottom, transparent, rgba(255, 255, 255, 0.5));
+}
+.footer-mark {
+  font-size: clamp(2.6rem, 9vw, 6.4rem);
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  line-height: 1;
+  margin-bottom: 28px;
+  background: linear-gradient(100deg,
+    var(--c-cyan), var(--c-indigo) 25%, var(--c-violet) 45%,
+    var(--c-fuchsia) 65%, var(--c-rose) 82%, var(--c-amber));
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  opacity: 0.9;
+  animation: mark-flow 14s var(--ease-inout) infinite alternate;
+  user-select: none;
+}
+@keyframes mark-flow {
+  from { background-position: 0% 0; }
+  to   { background-position: 100% 0; }
+}
+.footer-inner { color: var(--text-dim); }
+.footer-links a {
+  position: relative;
+  color: var(--text-dim);
+  transition: color 0.3s var(--ease-out);
+}
+.footer-links a::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: -3px;
+  height: 1px;
+  background: var(--gradient);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform 0.5s var(--ease-out);
+}
+.footer-links a:hover { color: var(--text); }
+.footer-links a:hover::after { transform: scaleX(1); }
+
+/* --------------------------------------------------------------------------
+   12. 响应式
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 1000px) {
+  .corner-lab { grid-template-columns: 1fr; }
+  .bento-card, .bento-card.wide, .bento-card.half { grid-column: span 6; }
+  .bento-card.wide { padding-right: 26px; }
+  .bento-card.half.with-art { padding-bottom: 26px; }
+  .bento-art { display: none; }
+}
+
+@media (max-width: 760px) {
+  section { padding: 64px 0; }
+  .hero { padding: 60px 0 48px; }
+  .hero-orb { width: 120px; height: 120px; }
+  .hero-icon { width: 96px; height: 96px; border-radius: 22px; }
+  .corner-controls { grid-template-columns: 1fr; }
+  .download-box { padding: 28px; border-radius: 22px; }
+  .bento-card, .bento-card.wide, .bento-card.half { grid-column: span 12; }
+  #docs .grid-2 { grid-template-columns: 1fr; }
+  .masthead { padding-top: 26px; }
+  .masthead-tag { letter-spacing: 0.2em; text-indent: 0.2em; gap: 10px; }
+}
+
+/* 终态直通：地址带 ?still、或滚动观察器一次都没回调过（离屏渲染、后台标签页，
+   见 home.js 的兜底）时，直接把终态亮出来，不播进场动画 */
+html.still [data-reveal],
+html.still [data-split] .ch {
+  opacity: 1 !important;
+  transform: none !important;
+  filter: none !important;
+  animation: none !important;
+  transition: none !important;
+}
+/* 折叠动画同理：终态直通时不要停在「展开到一半」的过渡里 */
+html.still .cl-body { transition: none !important; }
+html.still .changelog.is-unfolding .cl-item { animation: none !important; }
+html.still .masthead-line { transform: none !important; transition: none !important; }
+html.still .seg-pill, html.still .switch i, html.still .switch i::after { transition: none !important; }
+
+/* 「减少动效」：关掉所有循环动画和位移，静态终态照旧 */
+@media (prefers-reduced-motion: reduce) {  html.js [data-reveal],
+  html.js [data-split] .ch {
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+  .hero-orb, .hero::before, .badge::after, .btn-primary::after,
+  .orb-ring, .hero-orb::before, .download-box::before, .download-box::after,
+  .masthead::before, .masthead-mark.in .ch, .scroll-cue i::after {
+    animation: none !important;
+  }
+  html.js .masthead-tag:not(.in) .masthead-line { transform: none !important; }
+  .bento-card:hover, .doc-card:hover, .cl-item:hover, .btn:hover { transform: none !important; }
+}

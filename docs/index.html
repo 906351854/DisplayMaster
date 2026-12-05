@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 
 <title>Display Master — macOS 菜单栏显示器控制工具</title>
-<meta name="description" content="一个安静的 macOS 菜单栏小工具：单独开关某台显示器、调节亮度、用键盘 F1 / F2 调外接屏、切换 HiDPI 和分辨率。免费开源，纯 Swift 写的，不联网。">
+<meta name="description" content="一个安静的 macOS 菜单栏小工具：单独开关某台显示器、调节亮度、用键盘 F1 / F2 调外接屏、切换 HiDPI 和分辨率、给外接屏加上圆角。免费开源，纯 Swift 写的，不联网。">
 <meta name="theme-color" content="#08080c">
 
 <!-- 分享到社交平台时的卡片信息 -->
@@ -17,14 +17,18 @@
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" href="assets/style.css">
+<!-- 首页专属设计层：配色、版式、动效都在这里；style.css 负责全站通用骨架 -->
+<link rel="stylesheet" href="assets/home.css">
 
-<!-- 在 CSS 生效前就把主题定下来，避免深色用户看到一闪而过的白屏 -->
+<!-- 在 CSS 生效前就把主题定下来，避免深色用户看到一闪而过的白屏；
+     顺手打上 .js —— 首页的进场动画都挂在 html.js 下，脚本没跑起来时页面是完整可读的 -->
 <script>
   (function () {
     try {
       var t = localStorage.getItem('dm-theme');
       document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
     } catch (e) {}
+    document.documentElement.classList.add('js');
   })();
 </script>
 </head>
@@ -32,6 +36,25 @@
 
 <!-- 动态流光背景：着色器在 assets/flow.js，取不到 WebGL 时自动退回 CSS 兜底 -->
 <canvas class="fx" aria-hidden="true"></canvas>
+
+<!-- 阅读进度条 -->
+<div class="progress" aria-hidden="true"></div>
+
+<!-- ======================================================================
+     顶部品牌大字：整页最先看到的东西。
+     六色渐变（青 → 靛 → 紫 → 品红 → 玫红 → 琥珀）是全站的配色基准，
+     背景弥散光、按钮、图标都从这一条色带上取色。
+     ====================================================================== -->
+<header class="masthead">
+  <div class="wrap">
+    <p class="masthead-mark" data-split data-split-grad>Display Master</p>
+    <p class="masthead-tag" data-reveal="up" style="--d:260ms">
+      <span class="masthead-line"></span>
+      <span>macOS 菜单栏显示器控制工具</span>
+      <span class="masthead-line"></span>
+    </p>
+  </div>
+</header>
 
 <!-- ======================================================================
      顶部导航
@@ -45,9 +68,11 @@
     </a>
 
     <div class="nav-links">
+      <a href="index.html#look">菜单</a>
+      <a href="index.html#corners">圆角</a>
       <a href="index.html#features">功能</a>
       <a href="index.html#download">下载</a>
-      <a href="install.html">文档</a>
+      <a href="index.html#docs">文档</a>
       <a href="https://github.com/906351854/DisplayMaster" target="_blank" rel="noopener">GitHub</a>
     </div>
 
@@ -67,29 +92,33 @@
      ====================================================================== -->
 <section class="hero">
   <div class="wrap">
-    <img class="hero-icon" src="icon.png" alt="Display Master 应用图标">
+    <div class="hero-orb" data-parallax="-0.05">
+      <span class="orb-ring"></span>
+      <span class="orb-ring orb-ring--2"></span>
+      <img class="hero-icon" src="icon.png" alt="Display Master 应用图标">
+    </div>
 
-    <div class="badge">
+    <div class="badge" data-reveal="up">
       <span class="dot"></span>
       免费开源 · MIT 许可
     </div>
 
-    <h1>把每一块屏幕<br><span class="grad">都照顾好</span></h1>
+    <h1 data-split>把每一块屏幕<br><span class="grad">都照顾好</span></h1>
 
-    <p class="hero-sub">
+    <p class="hero-sub" data-reveal="up" style="--d:140ms">
       一个安静的 macOS 菜单栏小工具。想单独关掉哪块屏、把亮度调低一点、或者换个更舒服的渲染精度，
       点开菜单就能做，不用再去系统设置里翻。
     </p>
 
-    <div class="hero-actions">
-      <a class="btn btn-primary" href="https://github.com/906351854/DisplayMaster/releases/latest" data-rel="download">
+    <div class="hero-actions" data-reveal="up" style="--d:240ms">
+      <a class="btn btn-primary" data-magnetic href="https://github.com/906351854/DisplayMaster/releases/latest" data-rel="download">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3v12M7 11l5 5 5-5M4 20h16"/>
         </svg>
         <span>下载最新版</span>
         <span class="ver" data-rel="version">v1.0.1</span>
       </a>
-      <a class="btn btn-ghost" href="https://github.com/906351854/DisplayMaster" target="_blank" rel="noopener">
+      <a class="btn btn-ghost" data-magnetic href="https://github.com/906351854/DisplayMaster" target="_blank" rel="noopener">
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M12 .5A11.5 11.5 0 0 0 .5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.3-1.7-1.3-1.7-1.06-.72.08-.71.08-.71 1.17.08 1.79 1.2 1.79 1.2 1.04 1.79 2.73 1.27 3.4.97.1-.76.4-1.27.74-1.56-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.24 2.76.12 3.05.74.81 1.18 1.84 1.18 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.2.67.8.56A11.5 11.5 0 0 0 23.5 12A11.5 11.5 0 0 0 12 .5Z"/>
         </svg>
@@ -97,17 +126,17 @@
       </a>
     </div>
 
-    <div class="hero-meta">
-      <span class="beta-chip">Beta</span>
-      <span>·</span>
-      <span>macOS 13 或更高</span>
-      <span>·</span>
-      <span>Apple Silicon / Intel</span>
-      <span>·</span>
-      <span>无第三方依赖</span>
-      <span>·</span>
-      <span>不联网</span>
+    <div class="hero-meta" data-reveal="up" style="--d:340ms">
+      <span class="meta-chip">macOS 13 或更高</span>
+      <span class="meta-chip">Apple Silicon / Intel</span>
+      <span class="meta-chip">无第三方依赖</span>
+      <span class="meta-chip">不联网</span>
     </div>
+
+    <a class="scroll-cue" href="#look" data-reveal="fade" style="--d:520ms">
+      <i></i>
+      <span>往下看</span>
+    </a>
   </div>
 </section>
 
@@ -116,12 +145,13 @@
      ====================================================================== -->
 <section class="tight" id="look">
   <div class="wrap">
-    <div class="section-head">
+    <div class="section-head center" data-reveal>
+      <span class="eyebrow" style="--hue:var(--c-sky)">菜单</span>
       <h2>菜单一目了然</h2>
       <p>菜单方便的展示了每台显示器的各项功能，可以方便的管理和设置亮度、分辨率、开关等功能</p>
     </div>
 
-    <div class="mock-stage">
+    <div class="mock-stage" data-reveal="up">
       <!-- 顶部菜单栏 -->
       <div class="mock-menubar">
         <svg class="apple" viewBox="0 0 24 24" fill="currentColor" width="13" height="13" aria-hidden="true">
@@ -348,19 +378,160 @@
 </section>
 
 <!-- ======================================================================
+     屏幕圆角实验室
+     ====================================================================== -->
+<section id="corners">
+  <div class="wrap">
+    <div class="section-head" data-reveal>
+      <span class="eyebrow" style="--hue:var(--c-fuchsia)">1.7 新功能</span>
+      <h2>给外接屏加上圆角</h2>
+      <p>macOS 没有给外接屏画圆角的接口，所以 Display Master 在每块屏的四个角各叠一个透明小窗，
+        把角「盖」成圆角面板。半径按屏幕宽度比例算，形状可以自己挑。</p>
+    </div>
+
+    <div class="corner-lab">
+
+      <!-- 左：可以拖的屏 -->
+      <div class="corner-stage glass-card" data-reveal="left">
+        <div class="corner-screen-wrap">
+          <svg class="corner-screen" viewBox="0 0 1600 1000" role="img"
+               aria-label="一块带圆角的外接显示器示意，角上的圆角可以拖动调节">
+            <defs>
+              <linearGradient id="wall" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#22d3ee"/>
+                <stop offset=".45" stop-color="#6366f1"/>
+                <stop offset="1" stop-color="#e879f9"/>
+              </linearGradient>
+              <radialGradient id="wallGlow" cx=".72" cy=".22" r=".72">
+                <stop offset="0" stop-color="#fbbf24" stop-opacity=".55"/>
+                <stop offset="1" stop-color="#fbbf24" stop-opacity="0"/>
+              </radialGradient>
+              <clipPath id="screenClip"><path class="corner-screen-shape" d=""/></clipPath>
+            </defs>
+
+            <g clip-path="url(#screenClip)">
+              <rect x="0" y="0" width="1600" height="1000" fill="url(#wall)"/>
+              <rect x="0" y="0" width="1600" height="1000" fill="url(#wallGlow)"/>
+              <!-- 菜单栏 -->
+              <rect x="0" y="0" width="1600" height="44" fill="rgba(8,8,12,.34)"/>
+              <circle cx="46" cy="22" r="7" fill="rgba(255,255,255,.55)"/>
+              <rect x="70" y="15" width="64" height="14" rx="7" fill="rgba(255,255,255,.32)"/>
+              <rect x="150" y="15" width="44" height="14" rx="7" fill="rgba(255,255,255,.22)"/>
+              <rect x="210" y="15" width="52" height="14" rx="7" fill="rgba(255,255,255,.22)"/>
+              <!-- 两个窗口 -->
+              <rect x="190" y="170" width="640" height="420" rx="18" fill="rgba(255,255,255,.20)"/>
+              <rect x="190" y="170" width="640" height="40" rx="18" fill="rgba(255,255,255,.24)"/>
+              <rect x="880" y="250" width="520" height="380" rx="18" fill="rgba(8,8,12,.28)"/>
+              <rect x="916" y="300" width="300" height="18" rx="9" fill="rgba(255,255,255,.35)"/>
+              <rect x="916" y="340" width="220" height="14" rx="7" fill="rgba(255,255,255,.22)"/>
+              <!-- 程序坞 -->
+              <rect x="470" y="860" width="660" height="70" rx="24" fill="rgba(255,255,255,.24)"/>
+              <rect x="498" y="874" width="42" height="42" rx="12" fill="rgba(255,255,255,.55)"/>
+              <rect x="556" y="874" width="42" height="42" rx="12" fill="rgba(255,255,255,.4)"/>
+              <rect x="614" y="874" width="42" height="42" rx="12" fill="rgba(255,255,255,.4)"/>
+              <rect x="672" y="874" width="42" height="42" rx="12" fill="rgba(255,255,255,.4)"/>
+              <rect x="730" y="874" width="42" height="42" rx="12" fill="rgba(255,255,255,.4)"/>
+              <rect x="788" y="874" width="42" height="42" rx="12" fill="rgba(255,255,255,.4)"/>
+              <rect x="846" y="874" width="42" height="42" rx="12" fill="rgba(255,255,255,.4)"/>
+              <rect x="904" y="874" width="42" height="42" rx="12" fill="rgba(255,255,255,.4)"/>
+              <rect x="962" y="874" width="42" height="42" rx="12" fill="rgba(255,255,255,.4)"/>
+              <rect x="1020" y="874" width="42" height="42" rx="12" fill="rgba(255,255,255,.4)"/>
+              <rect x="1078" y="874" width="42" height="42" rx="12" fill="rgba(255,255,255,.4)"/>
+            </g>
+
+            <path class="bezel" d=""/>
+          </svg>
+        </div>
+
+        <div class="corner-controls">
+          <label class="ctl">
+            <span class="ctl-head">圆角大小 <b data-corner-out>5.1% 屏宽</b></span>
+            <input class="range" type="range" min="0" max="150" step="1" value="78"
+                   aria-label="圆角大小">
+          </label>
+
+          <div class="seg" role="radiogroup" aria-label="圆角形状">
+            <span class="seg-pill" aria-hidden="true"></span>
+            <button type="button" role="radio" aria-checked="false" data-shape="arc">圆弧</button>
+            <button type="button" role="radio" aria-checked="true" data-shape="smooth">平滑</button>
+            <button type="button" role="radio" aria-checked="false" data-shape="g2">连续曲率</button>
+          </div>
+
+          <button class="switch" type="button" aria-pressed="true">
+            <span>开启</span><i></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- 右：放大看一个角 + 曲率曲线 -->
+      <aside class="corner-inspect glass-card" data-reveal="right">
+        <div class="inspect-title">
+          <span>放大看左上角</span>
+          <b data-corner-n>n = 3.0</b>
+        </div>
+
+        <svg class="corner-zoom" viewBox="0 0 300 300" role="img" aria-label="左上角放大图，三种形状叠在一起对比">
+          <defs>
+            <linearGradient id="zoomWall" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#22d3ee" stop-opacity=".55"/>
+              <stop offset=".5" stop-color="#6366f1" stop-opacity=".55"/>
+              <stop offset="1" stop-color="#e879f9" stop-opacity=".55"/>
+            </linearGradient>
+          </defs>
+          <path class="zoom-fill" d="" fill="url(#zoomWall)"/>
+          <line class="edge" x1="40" y1="0" x2="40" y2="300"/>
+          <line class="edge" x1="0" y1="40" x2="300" y2="40"/>
+          <path class="curve curve--ghost curve--arc" d=""/>
+          <path class="curve curve--ghost curve--smooth" d=""/>
+          <path class="curve curve--ghost curve--g2" d=""/>
+          <path class="curve curve--live" d=""/>
+          <text x="52" y="286" font-size="11" fill="currentColor" opacity=".7"
+                font-family="var(--font-mono)">屏</text>
+          <text x="6" y="26" font-size="11" fill="currentColor" opacity=".7"
+                font-family="var(--font-mono)">遮罩</text>
+        </svg>
+
+        <div class="inspect-title">
+          <span>沿这一段的曲率</span>
+          <b>κ</b>
+        </div>
+
+        <svg class="corner-curv" viewBox="0 0 300 120" role="img" aria-label="曲率沿圆角的变化曲线">
+          <line class="axis" x1="24" y1="104" x2="276" y2="104"/>
+          <line class="axis" x1="24" y1="76.7" x2="276" y2="76.7" stroke-dasharray="3 4"/>
+          <path class="k-arc" d=""/>
+          <path class="k-live" d=""/>
+          <text x="24" y="116">切点</text>
+          <text x="276" y="116" text-anchor="end">切点</text>
+          <text x="150" y="14" text-anchor="middle">曲率 κ（圆弧 = 1）</text>
+        </svg>
+
+        <p class="corner-note">
+          普通圆弧（虚线）在切点处曲率从 0 <strong>直接跳到 1/r</strong>，所以肉眼能看到一条「折」。
+          超椭圆 <code>|x|ⁿ + |y|ⁿ = rⁿ</code> 在切点处曲率平滑降到 0，和直边接得上 ——
+          这就是 MacBook 面板和灵动岛那种转角看起来「顺」的原因。
+        </p>
+      </aside>
+
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================================
      功能
      ====================================================================== -->
 <section id="features">
   <div class="wrap">
-    <div class="section-head">
+    <div class="section-head" data-reveal>
+      <span class="eyebrow" style="--hue:var(--c-cyan)">功能</span>
       <h2>它能帮你做什么</h2>
       <p>系统设置里顾不到的那几件小事，这里都补上了。</p>
     </div>
 
-    <div class="grid grid-3">
+    <div class="bento">
 
-      <div class="card">
-        <div class="card-icon">
+      <article class="bento-card" style="--hue:var(--c-cyan);--d:0ms" data-reveal="up">
+        <div class="bento-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M18.4 6.6a9 9 0 1 1-12.8 0M12 2v10"/>
           </svg>
@@ -368,10 +539,10 @@
         <h3>单独开关某台显示器</h3>
         <p>关掉之后，这块屏会从桌面布局里退出去，窗口自动挪到还在用的屏幕上。想用回来的时候，
         它还在原来那张卡片上 —— 把「开启」拨回去就亮，不会跑到别处去。</p>
-      </div>
+      </article>
 
-      <div class="card">
-        <div class="card-icon">
+      <article class="bento-card wide" style="--hue:var(--c-violet);--d:80ms" data-reveal="up">
+        <div class="bento-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <circle cx="12" cy="12" r="4"/>
             <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
@@ -381,10 +552,14 @@
         <p>一台屏一组独立滑块，打开菜单直接拖，不用先展开一层，也不会拖错屏。分辨率那条和亮度
         严格左对齐，轨道上的格子点就是可选档位，<strong>拖动时只改数字、松手才真正切换</strong>。
         内置屏亮度用系统接口，外接屏走 DDC/CI，写入做了节流，不会把通道写坏。</p>
-      </div>
+        <div class="bento-art" aria-hidden="true">
+          <span class="art-slider" style="--t:.72"></span>
+          <span class="art-slider" style="--t:.46"></span>
+        </div>
+      </article>
 
-      <div class="card">
-        <div class="card-icon">
+      <article class="bento-card half with-art" style="--hue:var(--c-amber);--d:160ms" data-reveal="up">
+        <div class="bento-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="2" y="6" width="20" height="12" rx="2"/>
             <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>
@@ -399,10 +574,13 @@
         <strong>只读监听</strong>，<strong>吞不掉任何按键</strong> —— 这不是「我们写得小心」，
         而是系统 API 契约：只读监听根本拿不到修改权。授权是可选的：关掉那行开关，
         <code>F1</code> / <code>F2</code> 立刻交回系统原样。</p>
-      </div>
+        <div class="bento-art" aria-hidden="true">
+          <div class="art-keys"><span>F1</span><span>F2</span></div>
+        </div>
+      </article>
 
-      <div class="card">
-        <div class="card-icon">
+      <article class="bento-card half with-art" style="--hue:var(--c-fuchsia);--d:240ms" data-reveal="up">
+        <div class="bento-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7z"/>
             <path d="M19 15l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z"/>
@@ -413,10 +591,13 @@
         是 HiDPI 档位时数字后面会跟一枚 <code>HiDPI</code> 小标签。
         分辨率不用变就能把渲染精度提上去时最省事；有些屏没有同样尺寸的高分档位，
         开关会灰掉拨不动 —— 那就去详情页的<strong>全部分辨率</strong>里挑一档。</p>
-      </div>
+        <div class="bento-art" aria-hidden="true">
+          <span class="art-switch"></span>
+        </div>
+      </article>
 
-      <div class="card">
-        <div class="card-icon">
+      <article class="bento-card" style="--hue:var(--c-sky);--d:320ms" data-reveal="up">
+        <div class="bento-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="4" width="18" height="14" rx="2"/><path d="M3 10h18M9 4v14"/>
           </svg>
@@ -426,20 +607,20 @@
         同一逻辑宽度优先给 HiDPI 那版，所以一屏十来档、一格一格拖得准。
         想看完整列表（包括会改变长宽比的偏门档位），去详情页的「全部分辨率」，
         最下面还有一枚「显示所有分辨率」。</p>
-      </div>
+      </article>
 
-      <div class="card">
-        <div class="card-icon">
+      <article class="bento-card" style="--hue:var(--c-emerald);--d:400ms" data-reveal="up">
+        <div class="bento-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M22 12h-4l-3 8L9 4l-3 8H2"/>
           </svg>
         </div>
         <h3>DDC 通道自检</h3>
         <p>亮度怎么都调不动的时候，可以在终端里跑一次 <code>--ddc-test</code>。它会把读、写、复读、恢复走一遍，读数没变，就说明确实没写进去。</p>
-      </div>
+      </article>
 
-      <div class="card">
-        <div class="card-icon">
+      <article class="bento-card" style="--hue:var(--c-rose);--d:480ms" data-reveal="up">
+        <div class="bento-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>
           </svg>
@@ -448,7 +629,7 @@
         <p>整个应用用 AppKit 和 CoreGraphics 手写，没有第三方依赖，也没有内核扩展。不联网，
         <strong>默认不申请任何系统权限</strong> —— 唯一例外是「用 F1 / F2 调亮度」这个可选功能
         （接管系统级媒体键需要辅助功能权限），开关关掉就与权限彻底无关。代码量不大，想读的话一个下午能过一遍。</p>
-      </div>
+      </article>
 
     </div>
   </div>
@@ -459,7 +640,7 @@
      ====================================================================== -->
 <section id="download">
   <div class="wrap">
-    <div class="download-box">
+    <div class="download-box" data-reveal="scale">
       <div>
         <h3>下载 Display Master</h3>
         <p>下载后双击打开，把左边的 App 拖到「应用程序」上就装好了。第一次启动 macOS 会拦一下，因为它没有 Apple 开发者账号的签名，照着提示放行一次就行。</p>
@@ -472,21 +653,21 @@
         </div>
       </div>
       <div class="actions">
-        <a class="btn btn-primary" href="https://github.com/906351854/DisplayMaster/releases/latest" data-rel="download">
+        <a class="btn btn-primary" data-magnetic href="https://github.com/906351854/DisplayMaster/releases/latest" data-rel="download">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3v12M7 11l5 5 5-5M4 20h16"/>
           </svg>
           <span>下载 .dmg</span>
         </a>
-        <a class="btn btn-ghost" href="install.html">安装说明</a>
-        <a class="btn btn-ghost" href="https://github.com/906351854/DisplayMaster/releases/latest"
+        <a class="btn btn-ghost" data-magnetic href="install.html">安装说明</a>
+        <a class="btn btn-ghost" data-magnetic href="https://github.com/906351854/DisplayMaster/releases/latest"
            data-rel="download-zip" title="不想挂载磁盘映像的话用 zip 包">
           <span>.zip</span>
         </a>
       </div>
     </div>
 
-    <div class="note" style="margin-top:22px">
+    <div class="note" style="margin-top:22px" data-reveal="up">
       <div class="note-title">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>
@@ -502,7 +683,7 @@
             改完 CHANGELOG.md 跑一次：python3 Tools/gen-changelog.py
             日期不写在这里 —— 由 assets/app.js 从 GitHub 实时取。
          ================================================================== -->
-    <div class="changelog" id="changelog">
+    <div class="changelog" id="changelog" data-reveal="up">
       <div class="changelog-head">
         <h3>版本更新</h3>
         <p>从新到旧，点开看这一版具体改了什么。
@@ -511,7 +692,7 @@
           <a href="https://github.com/906351854/DisplayMaster/releases" target="_blank" rel="noopener">Releases</a> 里。</p>
       </div>
 <!-- gen:changelog BEGIN -->
-    <details class="cl-item" data-ver="1.7.2" open>
+    <details class="cl-item" data-ver="1.7.2">
       <summary>
         <span class="cl-tag">v1.7.2</span>
         <sup class="beta-chip">Beta</sup>
@@ -963,7 +1144,7 @@
     <!-- gen:changelog END -->
     </div>
 
-    <div style="margin-top:34px">
+    <div style="margin-top:34px" data-reveal="up">
       <p style="color:var(--text-muted);font-size:.92rem;margin-bottom:10px">也可以自己编译，需要先装 Xcode 命令行工具：</p>
       <div class="code">
         <div class="code-head">终端</div>
@@ -986,14 +1167,16 @@ cd DisplayMaster
      ====================================================================== -->
 <section id="docs" class="tight">
   <div class="wrap">
-    <div class="section-head">
-      <h2>文档</h2>
+    <div class="section-head" data-reveal>
+      <span class="eyebrow" style="--hue:var(--c-amber)">文档</span>
+      <h2>四页读完</h2>
       <p>从安装到上手，再到自己改几行代码，四页就够了。</p>
     </div>
 
     <div class="grid grid-2">
 
-      <a class="card card-link" href="install.html">
+      <a class="doc-card" style="--hue:var(--c-cyan);--d:0ms" href="install.html" data-reveal="up">
+        <span class="doc-num">01</span>
         <h3>
           安装
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
@@ -1001,7 +1184,8 @@ cd DisplayMaster
         <p>怎么下载、放在哪、被 Gatekeeper 拦下来怎么办，还有怎么确认装好了。</p>
       </a>
 
-      <a class="card card-link" href="usage.html">
+      <a class="doc-card" style="--hue:var(--c-violet);--d:80ms" href="usage.html" data-reveal="up">
+        <span class="doc-num">02</span>
         <h3>
           使用说明
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
@@ -1009,7 +1193,8 @@ cd DisplayMaster
         <p>菜单里每一项是做什么的，亮度、HiDPI、分辨率怎么用最顺手。</p>
       </a>
 
-      <a class="card card-link" href="faq.html">
+      <a class="doc-card" style="--hue:var(--c-amber);--d:160ms" href="faq.html" data-reveal="up">
+        <span class="doc-num">03</span>
         <h3>
           常见问题
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
@@ -1017,7 +1202,8 @@ cd DisplayMaster
         <p>外接屏亮度调不动怎么办、关掉的屏幕怎么找回来、为什么重启之后全恢复了。</p>
       </a>
 
-      <a class="card card-link" href="build.html">
+      <a class="doc-card" style="--hue:var(--c-emerald);--d:240ms" href="build.html" data-reveal="up">
+        <span class="doc-num">04</span>
         <h3>
           从源码构建
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
@@ -1035,15 +1221,17 @@ cd DisplayMaster
      页脚
      ====================================================================== -->
 <footer class="footer">
-  <div class="wrap footer-inner">
-    <div>
-      Display Master · MIT 许可 · 用 Swift 和 AppKit 写成
-    </div>
-    <div class="footer-links">
-      <a href="https://github.com/906351854/DisplayMaster" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://github.com/906351854/DisplayMaster/blob/main/README.md" target="_blank" rel="noopener">English README</a>
-      <a href="https://github.com/906351854/DisplayMaster/issues" target="_blank" rel="noopener">反馈问题</a>
-      <a href="https://github.com/906351854/DisplayMaster/blob/main/LICENSE" target="_blank" rel="noopener">LICENSE</a>
+  <div class="wrap">
+    <div class="footer-inner">
+      <div>
+        Display Master · MIT 许可 · 用 Swift 和 AppKit 写成
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/906351854/DisplayMaster" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/906351854/DisplayMaster/blob/main/README.md" target="_blank" rel="noopener">English README</a>
+        <a href="https://github.com/906351854/DisplayMaster/issues" target="_blank" rel="noopener">反馈问题</a>
+        <a href="https://github.com/906351854/DisplayMaster/blob/main/LICENSE" target="_blank" rel="noopener">LICENSE</a>
+      </div>
     </div>
   </div>
 
@@ -1076,5 +1264,6 @@ cd DisplayMaster
 
 <script src="assets/app.js"></script>
 <script src="assets/flow.js"></script>
+<script src="assets/home.js"></script>
 </body>
 </html>

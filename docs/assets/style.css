@@ -1405,20 +1405,27 @@ html.fx-off body::before {
   inset: -25% -15% -10%;
   z-index: -1;
   pointer-events: none;
+  /* 六团色雾，色相和着色器里的六色带同序：青 → 靛 → 紫 → 品红 → 玫红 → 琥珀 */
   background:
-    radial-gradient(46% 34% at 24% 16%, rgba(34, 211, 238, 0.34), transparent 68%),
-    radial-gradient(44% 32% at 74% 10%, rgba(168, 85, 247, 0.36), transparent 68%),
-    radial-gradient(40% 30% at 50% 40%, rgba(232, 121, 249, 0.24), transparent 70%);
-  filter: blur(28px);
+    radial-gradient(40% 32% at 14% 14%, rgba(34, 211, 238, 0.30), transparent 68%),
+    radial-gradient(36% 30% at 32% 26%, rgba(129, 140, 248, 0.26), transparent 68%),
+    radial-gradient(42% 34% at 50% 10%, rgba(168, 85, 247, 0.32), transparent 68%),
+    radial-gradient(36% 30% at 66% 28%, rgba(232, 121, 249, 0.26), transparent 68%),
+    radial-gradient(38% 32% at 82% 14%, rgba(251, 113, 133, 0.26), transparent 68%),
+    radial-gradient(30% 26% at 94% 30%, rgba(251, 191, 36, 0.20), transparent 70%);
+  filter: blur(30px);
   animation: fx-drift 52s ease-in-out infinite alternate;
 }
 
 /* 浅色主题下的兜底：同样一组色，降饱和度免得糊在白底上很脏 */
 html.fx-off[data-theme="light"] body::before {
   background:
-    radial-gradient(46% 34% at 24% 16%, rgba(34, 211, 238, 0.22), transparent 68%),
-    radial-gradient(44% 32% at 74% 10%, rgba(168, 85, 247, 0.22), transparent 68%),
-    radial-gradient(40% 30% at 50% 40%, rgba(232, 121, 249, 0.16), transparent 70%);
+    radial-gradient(40% 32% at 14% 14%, rgba(34, 211, 238, 0.20), transparent 68%),
+    radial-gradient(36% 30% at 32% 26%, rgba(129, 140, 248, 0.17), transparent 68%),
+    radial-gradient(42% 34% at 50% 10%, rgba(168, 85, 247, 0.20), transparent 68%),
+    radial-gradient(36% 30% at 66% 28%, rgba(232, 121, 249, 0.16), transparent 68%),
+    radial-gradient(38% 32% at 82% 14%, rgba(251, 113, 133, 0.16), transparent 68%),
+    radial-gradient(30% 26% at 94% 30%, rgba(251, 191, 36, 0.13), transparent 70%);
 }
 
 @keyframes fx-drift {

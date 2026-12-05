@@ -172,7 +172,9 @@ def render(versions) -> str:
         # 被取代的）不生成链接和下载次数，只留一条静态说明。
         downloadable = ver == latest or ver in PINNED_DOWNLOADS
 
-        parts = [f'    <details class="cl-item" data-ver="{ver}"{" open" if i == 0 else ""}>']
+        # 默认全部收起：首屏那条不再自动展开 —— 列表有二十多个版本，
+        # 一进来就摊开一条正文，整栏的节奏就散了。想看哪条点哪条。
+        parts = [f'    <details class="cl-item" data-ver="{ver}">']
         parts.append("      <summary>")
         parts.append(f'        <span class="cl-tag">v{ver}</span>')
         # Beta 徽章只挂在最新一版的版本号上：列表里的历史版本是存档，
